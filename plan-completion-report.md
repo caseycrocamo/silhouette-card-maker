@@ -8,7 +8,7 @@
 
 ## 2. Completion Status
 
-The MTG printing selector unification is complete. The Luna agents worked in the shared main worktree. The prior detached worktree commit was already in `main`.
+The MTG printing selector unification is complete. The Luna agents worked in the main checkout. The prior detached commit was already in `main`.
 
 Structured input remains the source document for text export. Edits to structured cards apply to the open deck, retries of the same source, and PDF export.
 
