@@ -8,6 +8,13 @@
 
 **Always run Silhouette Card Maker locally after implementing a change or fixing a bug.** Run `npm run dev` from the repository root to build the CSS and launch Electron with the current source. If a development instance is already running, restart it so it loads the latest changes. Verify that the new window opened and leave it running for the user to test.
 
+## Release Process
+
+1. Check `main` against `origin/main` and review the release changes. Set the new version in `GUI/package.json` and both version fields in `GUI/package-lock.json`. Add the release notes at the top of `RELEASE_NOTES.md` with the heading `# Silhouette Card Maker X.Y.Z`.
+2. Run the local checks. Commit the release changes, push `main`, and push the matching `vX.Y.Z` tag for that commit. The tag starts the GitHub release workflow.
+3. Set up a recurring status check every 10 minutes in the active task. Check the release workflow and the `main` checks for the tagged commit. The isolated integration suite builds a Docker image and runs tests one at a time in fresh containers. It can take more than 30 minutes, and publication waits for it to pass.
+4. Resolve failures and keep checking until the workflow succeeds and GitHub shows a published release with downloads for Windows x64, Linux x64, macOS Intel, and macOS Apple silicon. Give the user the verified release link.
+
 ## Non-Interactive Shell Commands
 
 **ALWAYS use non-interactive flags** with file operations to avoid hanging on confirmation prompts.
