@@ -137,6 +137,7 @@ def test_pocket_and_old_set_sources(monkeypatch):
 
 def test_mtg_release_invalidates_cached_row_and_refetches(tmp_path, monkeypatch):
     from plugins.gui_adapters.mtg import MtgImporter
+    from plugins.mtg import scryfall
     worker = CardWorker(tmp_path)
     calls = []
     def resolve(importer, row, options):
@@ -147,16 +148,18 @@ def test_mtg_release_invalidates_cached_row_and_refetches(tmp_path, monkeypatch)
         return ([{'id': row['id'], 'faces': [front, back]}],
                 [{'id': 'shared-token', 'name': 'Token', 'faces': [token]}])
     monkeypatch.setattr(MtgImporter, 'resolve', resolve)
+    monkeypatch.setattr(scryfall, 'batch_card_metadata', lambda rows, options: {})
     payload = {'version': 1, 'op': 'import', 'game': 'mtg', 'format': 'mtgo',
                'input': {'kind': 'text', 'value': '2 Maker\n1 Other'}}
     first = worker.handle(payload)
+    assert sorted(calls) == ['row-1', 'row-2']
     ids = {value['cacheId'] for value in worker.cache.values()}
     assert len(ids) == 6  # Both parent pairs and both cached token images are owned.
     assert len(first['entries']) == 3  # Repeated token identity produces one displayed row.
     released = first['entries'][0]['printing']['faces'][0]['cacheId']
     worker.release([released])
     second = worker.handle(payload)
-    assert calls == ['row-1', 'row-2', 'row-1']
+    assert calls[2:] == ['row-1']
     assert second['entries'][0]['printing']['faces'][0]['cacheId'] != released
     assert not (tmp_path / (released + '.png')).exists()
     worker.release([value['cacheId'] for value in worker.cache.values()])
