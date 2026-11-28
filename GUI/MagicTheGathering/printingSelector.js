@@ -1,7 +1,7 @@
 "use strict";
 
 const { createButton } = require('../shared/button');
-const { setCardImage } = require('../shared/cardImages');
+const { cancelCardImageLoad, setCardImage, setCardPreviewImage } = require('../shared/cardImages');
 const { createLoadingIndicator } = require('../shared/loadingIndicator');
 const { readPageSize } = require('../shared/printingPreferences');
 
@@ -20,10 +20,19 @@ function safeImageUrl(value) {
 }
 
 function getPrintingImages(card) {
-    const image = uris => [uris?.png, uris?.normal, uris?.large, uris?.small].map(safeImageUrl).find(Boolean);
-    const front = image(card.image_uris);
+    return getPrintingImageSources(card).map(face => face.url);
+}
+
+function getPrintingImageSources(card) {
+    const image = (uris, name) => {
+        const url = [uris?.normal, uris?.large, uris?.png, uris?.small].map(safeImageUrl).find(Boolean);
+        if (!url) return null;
+        const previewUrl = safeImageUrl(uris?.small);
+        return { name, url, previewUrl };
+    };
+    const front = image(card.image_uris, card.name);
     if (front) return [front];
-    return (card.card_faces || []).map(face => image(face.image_uris)).filter(Boolean);
+    return (card.card_faces || []).map(face => image(face.image_uris, face.name)).filter(Boolean);
 }
 
 function hasPrintableImage(card) {
@@ -202,7 +211,8 @@ function openPrintingSelector({ card, onApply, trigger }) {
         apply.disabled = true;
         applyError.hidden = true;
         try {
-            await onApply(chosen);
+            const applied = await onApply(chosen);
+            if (applied === false) throw new Error('The printing could not be applied.');
             close(false);
             const nextTrigger = previousFocus?.id ? doc.getElementById(previousFocus.id) : previousFocus;
             if (nextTrigger?.isConnected) nextTrigger.focus();
@@ -228,15 +238,17 @@ function openPrintingSelector({ card, onApply, trigger }) {
         if (closed) return;
         closed = true;
         controller.abort();
+        for (const image of dialog.querySelectorAll('img')) cancelCardImageLoad(image);
         if (dialog.open) dialog.close();
         dialog.remove();
         if (activeSelector?.dialog === dialog) activeSelector = null;
         if (restoreFocus && previousFocus?.isConnected) previousFocus.focus();
     }
 
-    function imageBox(printing, index = 0) {
+    function imageBox(printing, index = 0, { thumbnail = false, root = null } = {}) {
         const box = make('div', 'printing-image');
-        const source = getPrintingImages(printing)[index];
+        const face = getPrintingImageSources(printing)[index];
+        const source = face?.url;
         const state = make('span', 'printing-image__state', source ? 'Loading image…' : 'No image available');
         box.append(state);
         if (!source) return box;
@@ -258,11 +270,13 @@ function openPrintingSelector({ card, onApply, trigger }) {
                 event.preventDefault();
                 event.stopPropagation();
                 state.textContent = 'Loading image…';
-                setCardImage(image, source);
+                if (thumbnail) setCardPreviewImage(image, face, { root });
+                else setCardImage(image, source);
             } }));
         });
-        setCardImage(image, source);
         box.prepend(image);
+        if (thumbnail) setCardPreviewImage(image, face, { root });
+        else setCardImage(image, source);
         return box;
     }
 
@@ -275,6 +289,7 @@ function openPrintingSelector({ card, onApply, trigger }) {
     }
 
     function renderPreview() {
+        for (const image of preview.querySelectorAll('img')) cancelCardImageLoad(image);
         preview.replaceChildren();
         apply.disabled = loading || applying || !hasPrintableImage(candidate);
         if (!candidate) return;
@@ -305,6 +320,7 @@ function openPrintingSelector({ card, onApply, trigger }) {
         filtered.sort((a, b) => sort.value === 'set'
             ? String(a.set_name || a.set).localeCompare(String(b.set_name || b.set)) || String(a.collector_number).localeCompare(String(b.collector_number), undefined, { numeric: true })
             : String(b.released_at || '').localeCompare(String(a.released_at || '')) || String(a.collector_number).localeCompare(String(b.collector_number), undefined, { numeric: true }));
+        for (const image of list.querySelectorAll('img')) cancelCardImageLoad(image);
         list.replaceChildren();
         const visible = filtered.slice(0, visibleLimit);
         for (const printing of visible) {
@@ -329,7 +345,7 @@ function openPrintingSelector({ card, onApply, trigger }) {
                 }
                 renderPreview();
             });
-            row.append(radio, check, imageBox(printing), metadata(printing));
+            row.append(radio, check, imageBox(printing, 0, { thumbnail: true, root: list }), metadata(printing));
             list.append(row);
         }
         if (!filtered.length && !loading && !loadFailed) list.append(make('p', 'printing-selector__empty', choices.length ? 'No printings match your search.' : 'No printings are available.'));

@@ -22,8 +22,8 @@ function card(id, set, number, date, extra = {}) {
   return { id, oracle_id: 'sol-ring', name: 'Sol Ring', set, set_name: set === 'cmm' ? 'Commander Masters' : 'Commander 2021', collector_number: number, released_at: date, image_uris: { normal: imageHost + id + '.png', png: imageHost + id + '.png' }, prints_search_uri: 'https://api.scryfall.com/cards/search?page=1', ...extra };
 }
 const fixtures = [
-  card('current', 'c21', '263', '2021-04-23'),
-  card('regular', 'cmm', '396', '2023-08-04'),
+  card('current', 'c21', '263', '2021-04-23', { image_uris: { normal: imageHost + 'current.png', png: imageHost + 'current.png', small: imageHost + 'current-small.png' } }),
+  card('regular', 'cmm', '396', '2023-08-04', { image_uris: { normal: imageHost + 'regular.png', png: imageHost + 'regular.png', small: imageHost + 'regular-small.png' } }),
   card('borderless', 'cmm', '659', '2023-08-04', { border_color: 'borderless' }),
   card('double', 'isd', '1', '2011-09-30', { name: 'Delver of Secrets // Insectile Aberration', layout: 'transform', image_uris: undefined, card_faces: [{ name: 'Delver of Secrets', image_uris: { normal: imageHost + 'front.png', png: imageHost + 'front.png' } }, { name: 'Insectile Aberration', image_uris: { normal: imageHost + 'back.png', png: imageHost + 'back.png' } }] }),
 ];
@@ -70,11 +70,15 @@ async function run() {
   holdImages = true;
   await open();
   await waitFor("document.querySelectorAll('.printing-option').length===4", 'All pages and same-set printings load');
+  assert(await js("document.querySelector('#printingPreview img').dataset.imageSource.endsWith('current.png')"), 'Current printing preview uses its normal image');
+  assert(await js("Array.from(document.querySelectorAll('.printing-option img')).some(image => image.dataset.imageSource.endsWith('regular-small.png'))"), 'Alternative rows use the small thumbnail URL');
   assert(await js("Boolean(document.querySelector('#printingPreview .loading-spinner') && document.querySelector('.printing-option .loading-spinner'))"), 'Printing previews show spinners while images are pending');
   assert.equal(await js("getComputedStyle(document.querySelector('#printingPreview .loading-spinner')).animationName"),'image-loading-spin');
   releaseImages();
   await waitFor("Array.from(document.querySelectorAll('#printingSelectorDialog img')).every(i=>i.complete && i.naturalWidth>0)", 'Initial images finish loading');
   assert.equal(await js("requests.length"), 2);
+  assert(imageRequests.get(imageHost + 'current.png') >= 1, 'Current printing preview loads its normal source');
+  assert.equal(imageRequests.get(imageHost + 'regular-small.png'), 1, 'Visible alternative uses its small source');
   assert.equal(await js("document.querySelectorAll('.printing-option img').length"), 4);
   assert(await js("Array.from(document.querySelectorAll('.printing-option img')).every(img=>getComputedStyle(img).display!=='none')"));
   assert(await js("Array.from(document.querySelectorAll('#printingSelectorDialog button')).every(b=>b.classList.contains('paper-button'))"));
@@ -118,6 +122,7 @@ async function run() {
   await click('printingApply');
   assert.equal(await js('applied[0].id'), 'borderless');
   assert.equal(await js('applied[0].collector_number'), '659');
+  assert.equal(await js('applied[0].image_uris.png'), imageHost + 'borderless.png', 'Apply keeps the exact PNG source');
   await open();
   await waitFor("document.querySelectorAll('.printing-option').length===4", 'Search ready');
   await js("document.getElementById('printingSearch').value='659';document.getElementById('printingSearch').dispatchEvent(new Event('input'))");
@@ -194,12 +199,20 @@ async function run() {
   ipcMain.handle('read-offset-data', () => ({ x_offset: 0, y_offset: 0 }));
   ipcMain.handle('get-default-calibration-pdf', () => '');
   const printing = require('../GUI/CardList/adapters/mtg').createAdapter().normalize(fixtures[0]);
-  ipcMain.handle('card-request', () => ({ entries: [{ id: 'sol-ring', name: 'Sol Ring', qty: 3, printing }], errors: [] }));
+  const entries = [{ id: 'sol-ring', name: 'Sol Ring', qty: 3, printing }];
+  let finishFailedSearch;
+  ipcMain.handle('card-request', (_event, request) => {
+    if (request.input?.value.includes('Invalid card')) {
+      return new Promise(resolve => { finishFailedSearch = resolve; });
+    }
+    return { entries, errors: [] };
+  });
   win = new BrowserWindow({ show: false, width: 1536, height: 1024, webPreferences: { backgroundThrottling: false, nodeIntegration: true, contextIsolation: false, preload } });
   holdImages = true;
   await win.loadFile(path.join(root, 'GUI/CardList/decklist.html'), { query: { game: 'mtg' } });
   await js("document.getElementById('longText').value='3x Sol Ring';document.getElementById('longText').dispatchEvent(new Event('input'));document.getElementById('longForm').requestSubmit()");
   await waitFor("Boolean(document.querySelector('[id^=change-printing-]'))", 'Active MTG printing trigger');
+  await waitFor("Boolean(document.querySelector('#output .card-image-frame[aria-busy=true] .loading-spinner'))", 'Visible deck preview starts loading');
   assert(await js("Boolean(document.querySelector('#output .card-image-frame[aria-busy=true] .loading-spinner'))"), 'Deck image shows a spinner during download');
   releaseImages();
   await waitFor("document.querySelector('#output .card-image-status').hidden", 'Deck spinner clears after image load');
@@ -258,6 +271,20 @@ async function run() {
   await click('printingLoadMore');
   await waitFor("document.querySelectorAll('.printing-option').length===14 && !document.getElementById('printingApply').disabled",'Configured next batch');
   assert.equal(await js("document.getElementById('printingLoadMore').hidden"),true,'Link hides after final configured batch');
+  await click('printingCancel');
+  const failedDraft = '3x Sol Ring (C21) 263\nInvalid card';
+  await js(`document.getElementById('longText').value=${JSON.stringify(failedDraft)};document.getElementById('longText').dispatchEvent(new Event('input'));document.getElementById('longForm').requestSubmit()`);
+  await waitFor("document.getElementById('searchBtn').disabled && document.getElementById('change-printing-sol-ring').disabled",'Search locks the printing selector');
+  assert(finishFailedSearch, 'The search is pending');
+  finishFailedSearch({ entries: [...entries, { id: 'missing', name: 'Invalid card', qty: 1, error: 'Card lookup failed' }], errors: [] });
+  await waitFor("!document.getElementById('searchBtn').disabled && !document.getElementById('change-printing-sol-ring').disabled", 'A finished search unlocks the selector despite a failed row');
+  await click('change-printing-sol-ring');
+  await waitFor("Boolean(document.querySelector('#printingSelectorDialog[open]')) && !document.getElementById('printingApply').disabled", 'Resolved card selector opens after the error');
+  await choose('borderless');
+  await click('printingApply');
+  await waitFor("!document.querySelector('#printingSelectorDialog[open]') && document.getElementById('output').textContent.includes('CMM 659')", 'Printing applies after the error');
+  assert.equal(await js("document.getElementById('longText').value"), failedDraft, 'Applying preserves the unresolved line');
+  assert.equal(await js("document.getElementById('nextCreatePdfBtn').disabled"),true,'Failed search still blocks export');
   process.stdout.write('Printing selector Electron smoke passed\n');
 }
 let finishing = false;

@@ -51,6 +51,35 @@ test('retry keeps a manual printing on an already resolved imported row',async()
   await controller.search('2 Bolt\n1 Island',true);assert.equal(controller.state.entries[0].printing.id,'manual');
 });
 
+test('structured retries keep quantity, removal, and printing edits for PDF export',async()=>{
+  const original={id:'original',name:'Bolt',setCode:'M11',number:'146',faces:[
+    {url:'file:///front.png',cacheId:'front'},{url:'file:///back.png',cacheId:'back'}]};
+  const other={id:'other',name:'Island',setCode:'M11',number:'234',faces:[{url:'file:///island.png'}]};
+  const adapter=createImportAdapter(async()=>({entries:[
+    {id:'bolt',name:'Bolt',qty:2,setCode:'M11',number:'146',printing:structuredClone(original)},
+    {id:'island',name:'Island',qty:1,setCode:'M11',number:'234',printing:structuredClone(other)},
+  ],errors:[]}),()=>({}));
+  adapter.setFormat('scryfall_json');
+  const controller=createController({adapter});
+  await controller.search('{"data":[]}');
+  const bolt=controller.state.entries[0];
+  assert.equal(controller.changeQuantity(bolt,-1),true);
+  const selected={id:'manual',name:'Bolt',setCode:'M11',number:'147',paired:true,faces:[
+    {url:'file:///selected-front.png',cacheId:'selected-front'},
+    {url:'file:///selected-back.png',cacheId:'selected-back'}]};
+  assert.equal(controller.applyPrinting(bolt,selected,bolt.printing),true);
+  assert.equal(controller.changeQuantity(controller.state.entries[1],-1),true);
+  await controller.search('{"data":[]}',true);
+  assert.equal(controller.state.entries.length,1);
+  assert.equal(controller.state.entries[0].qty,1);
+  assert.equal(controller.state.entries[0].printing.id,'manual');
+  assert.equal(controller.state.entries[0].printing.number,'147');
+  const plan=adapter.exportPlan(controller.state.entries,'double_sided');
+  assert.equal(plan.length,1);
+  assert.equal(plan[0].front.cacheId,'selected-front');
+  assert.equal(plan[0].back.cacheId,'selected-back');
+});
+
 
 test('URL imports convert to text then send the same whole-list request as Simple',async()=>{
   const requests=[],handOff=[];
@@ -181,4 +210,81 @@ test('progress from an edited or canceled list cannot change the new draft',asyn
   assert.equal(controller.state.draft,'Island');
   assert.equal(controller.state.entries.length,0);
   assert.equal(controller.state.progress,null);
+});
+
+test('out-of-order worker completions appear immediately in deck order',async()=>{
+  let finish, emit;
+  const adapter=createImportAdapter((_payload,onProgress)=>{
+    emit=onProgress;
+    return new Promise(resolve=>{finish=resolve;});
+  },()=>({}));
+  const controller=createController({adapter});
+  const cards=['Bolt','Island','Forest'].map((name,index)=>({
+    id:`row-${index+1}`,name,qty:1,printing:{id:name,name,faces:[{url:`file:///${name}.png`}]},
+  }));
+  const loading=controller.search('Bolt\nIsland\nForest');
+  emit({reset:true,completed:0,total:3,entries:[],errors:[]});
+  emit({rowIndex:2,completed:1,total:3,entries:[cards[2]]});
+  const forest=controller.state.entries[0];
+  assert.equal(forest.name,'Forest');
+  emit({rowIndex:0,completed:2,total:3,entries:[cards[0]]});
+  assert.deepEqual(controller.state.entries.map(entry=>entry.name),['Bolt','Forest']);
+  assert.equal(controller.state.entries[1],forest);
+  finish({entries:cards,errors:[]});
+  await loading;
+  assert.deepEqual(controller.state.entries.map(entry=>entry.name),['Bolt','Island','Forest']);
+  assert.equal(controller.state.entries[2],forest);
+});
+
+test('a failed stale refresh keeps rows visible without allowing export, while blank clears them',async()=>{
+  let attempts=0;
+  const adapter=createImportAdapter(async()=>++attempts===1
+    ? {entries:[{id:'bolt',name:'Bolt',qty:1,printing:{id:'bolt',name:'Bolt',setCode:'M11',number:'146',faces:[{url:'file:///bolt.png'}]}}],errors:[]}
+    : {entries:[],errors:[{message:'Lookup failed'}]},()=>({}));
+  const controller=createController({adapter});
+  await controller.search('Bolt');
+  const visible=controller.state.entries[0];
+  controller.dirty('2 Bolt',{retainEntries:true});
+  assert.equal(controller.state.entries[0],visible);
+  assert.equal(controller.canExport(),false);
+  await controller.search('2 Bolt');
+  assert.equal(controller.state.entries[0].viewId,visible.viewId);
+  assert.equal(controller.state.entries[0].printing,visible.printing);
+  assert.equal(controller.state.entriesStale,true);
+  assert.equal(controller.state.status,'error');
+  assert.equal(controller.canExport(),false);
+  controller.dirty('');
+  assert.equal(controller.state.entries.length,0);
+  assert.equal(controller.state.status,'empty');
+});
+
+test('printing changes after a failed refresh preserve the draft and carry through its repair',async()=>{
+  const original={id:'bolt',name:'Bolt',setCode:'M11',number:'146',faces:[{url:'file:///bolt.png'}]};
+  const selected={...original,id:'alt',number:'147',faces:[{url:'file:///alt.png'}]};
+  const failed='Bolt (M11) 146\nInvalid card';
+  const repaired='2x Bolt (M11) 146';
+  let finish;
+  const adapter=createImportAdapter(async ({input})=>{
+    if(input.value===failed)return new Promise(resolve=>{finish=resolve;});
+    const fields=input.value===repaired?{setCode:'M11',number:'146',qty:2}:{qty:1};
+    return {entries:[{id:'bolt',name:'Bolt',printing:original,...fields}],errors:[]};
+  },()=>({}));
+  const controller=createController({adapter});
+  await controller.search('Bolt');
+  const visible=controller.state.entries[0];
+  controller.dirty(failed,{retainEntries:true});
+  assert.equal(controller.applyPrinting(visible,selected,original),false);
+  const searching=controller.search();
+  assert.equal(controller.applyPrinting(visible,selected,original),false);
+  finish({entries:[],errors:[{message:'Lookup failed'}]});
+  await searching;
+  const retained=controller.state.entries[0];
+  assert.equal(controller.applyPrinting(retained,selected,original),true);
+  assert.equal(retained.printing,selected);
+  assert.equal(controller.state.draft,failed);
+  assert.equal(controller.canExport(),false);
+  controller.dirty(repaired,{retainEntries:true});
+  await controller.search();
+  assert.equal(controller.state.draft,'2x Bolt (M11) 147');
+  assert.equal(controller.canExport(),true);
 });

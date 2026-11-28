@@ -8,6 +8,24 @@ function createImportAdapter(request, readOptions, readQuantities = () => ({}), 
   }
   return {
     ...legacy,
+    identity(entry){
+      if(entry.token)return JSON.stringify(['token',entry.printing?.id || entry.id]);
+      const name=String(entry.name || '').trim().toLocaleLowerCase();
+      const provenance=entry.provenance || 'scryfall';
+      if(provenance==='custom')return JSON.stringify(['custom',name,entry.frontUrl || '',entry.backUrl || '']);
+      if(provenance==='mpcfill')return JSON.stringify(['mpcfill',entry.frontId || '',entry.backId || '',entry.slot ?? '']);
+      return JSON.stringify(['scryfall',name,String(entry.setCode || '').trim().toLowerCase(),String(entry.number || '').trim()]);
+    },
+    matches(a,b){
+      if(a.token || b.token)return Boolean(a.token && b.token && (a.printing?.id || a.id)===(b.printing?.id || b.id));
+      const provenanceA=a.provenance || 'scryfall', provenanceB=b.provenance || 'scryfall';
+      if(provenanceA!==provenanceB || String(a.name || '').trim().toLocaleLowerCase()!==String(b.name || '').trim().toLocaleLowerCase())return false;
+      if(provenanceA==='custom')return (a.frontUrl || '')===(b.frontUrl || '') && (a.backUrl || '')===(b.backUrl || '');
+      if(provenanceA==='mpcfill')return (a.frontId || '')===(b.frontId || '') && (a.backId || '')===(b.backId || '') && (a.slot ?? '')===(b.slot ?? '');
+      const aSet=String(a.setCode || '').trim().toLowerCase(), bSet=String(b.setCode || '').trim().toLowerCase();
+      const aNumber=String(a.number || '').trim(), bNumber=String(b.number || '').trim();
+      return !(aSet && bSet && aSet!==bSet) && !(aNumber && bNumber && aNumber!==bNumber);
+    },
     reimportOnRetry:true,
     preserveResolvedOnRetry:true,
     setFormat(value){format=value; currentInput=null;},
@@ -43,6 +61,7 @@ function createImportAdapter(request, readOptions, readQuantities = () => ({}), 
       delete lookupOptions.include_maybeboard;
       delete lookupOptions.include_sideboard;
       const result=await importList(importFormat,input,lookupOptions,onProgress);
+      if(!isCurrent())return {entries:[],errors:[]};
       source=importFormat==='default' ? input.value : value;
       return {entries:result.entries,errors:result.errors,warnings:[...warnings,...(result.warnings || [])]};
     },

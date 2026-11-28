@@ -23,7 +23,7 @@ def test_gui_forwards_all_cli_options_and_collects_token(tmp_path):
                               'prefer_older_sets':True,'prefer_showcase':True,'prefer_extra_art':True,'prefer_ub':True,
                               'ignore_set_and_collector_number':True})
     calls=[]
-    def fetch(*args,art_handler):
+    def fetch(*args,art_handler,card_data=None):
         calls.append(args)
         art_handler({'id':'card','name':'Bolt','set':'m11','collector_number':'146'},1,2,'Bolt','m11','146','normal')
         art_handler({'id':'token','name':'Token','set':'tm11','collector_number':'1'},1,2,'Token_token','tm11','1','normal')
@@ -58,7 +58,10 @@ def test_real_cli_and_gui_token_copy_counts_match(tmp_path):
     parent={'id':'parent','name':'Maker','set':'abc','collector_number':'1','layout':'normal',
             'all_parts':[{'component':'token','name':'Soldier','uri':'https://api.scryfall.com/cards/token'}]}
     token={'id':'token','name':'Soldier','set':'tabc','collector_number':'2','layout':'normal'}
-    def request(url,params=None):
+    def request(url,params=None,json=None):
+        if url.endswith('/collection'):
+            assert json == {'identifiers': [{'set': 'abc', 'collector_number': '1'}]}
+            return SimpleNamespace(json=lambda: {'data': [parent]})
         return SimpleNamespace(json=lambda:token if url.endswith('/token') else parent)
     args=(1,3,'abc','1',False,'Maker',False,[],[],False,False,False,False,None,True,'front','back')
     cli=[]

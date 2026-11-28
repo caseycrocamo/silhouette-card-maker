@@ -1,3 +1,19 @@
+# Silhouette Card Maker 1.6.0
+
+November 28, 2026
+
+## Faster Magic: The Gathering imports
+
+- Look up initial printings in batches and load cards in parallel. Show results as they become available and keep them in deck order.
+- Reuse cached cards across deck edits. Keep existing results visible during a refresh and preserve the selected face for cards that stay in the list.
+- Load small front previews for nearby cards. Load back previews when you select **Flip card**.
+- Fetch full-resolution images for PDF export. Reuse each downloaded image for all copies of the same printing.
+
+## Shared printing controls
+
+- Use the same copy buttons and printing selector in Simple, URL, CSV, JSON, and XML imports. Custom image cards keep their copy and face controls.
+- Change the printing of a resolved card as soon as a search finishes, even if other cards failed. Keep the deck text and apply the choice when the repaired list loads.
+
 # Silhouette Card Maker 1.5.0
 
 November 23, 2026

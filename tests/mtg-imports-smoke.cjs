@@ -10,7 +10,8 @@ async function run(){
  ipcMain.handle('card-export',()=>new Promise(resolve=>{finishExport=resolve;}));
  ipcMain.handle('updates:get-state',()=>({enabled:false,status:'idle'}));
  const image=pathToFileURL(path.join(root,'test/images/1_mtg.png')).href;
- ipcMain.handle('card-request',(_e,payload)=>{requests.push(payload);return {entries:[{id:'row-1',name:'Custom art',qty:2,printing:{id:'custom',name:'Custom art',custom:true,paired:true,faces:[{url:image},{url:image}]}}],errors:[]};});
+ const backImage=pathToFileURL(path.join(root,'test/images/2_cube.jpg')).href;
+ ipcMain.handle('card-request',(_e,payload)=>{requests.push(payload);return {entries:[{id:'row-1',name:'Custom art',qty:2,printing:{id:'custom',name:'Custom art',custom:true,paired:true,faces:[{name:'Custom front',url:image,cacheId:'front'},{name:'Custom back',url:backImage,cacheId:'back'}]}}],errors:[]};});
  ipcMain.handle('select-card-input',()=>({path:'/deck-é.csv',text:'name,Set\nCustom art,ltr'}));
  win=new BrowserWindow({show:false,width:1200,height:1000,webPreferences:{nodeIntegration:true,contextIsolation:false}});
  const js=code=>win.webContents.executeJavaScript(code);
@@ -33,6 +34,14 @@ async function run(){
  await wait("!document.getElementById('nextCreatePdfBtn').disabled");
  assert.equal(requests[0].format,'cubecobra_csv');assert.equal(requests[0].input.value,'/deck-é.csv');
  assert.match(await js('document.body.innerText'),/Custom image/);
+ assert.equal(await js("!!document.querySelector('#output [data-entry-id=row-1] #quantity-add-row-1') && !!document.querySelector('#output [data-entry-id=row-1] #quantity-remove-row-1')"),true,'Structured custom art has shared quantity controls');
+ assert.equal(await js("!!document.querySelector('#output [data-entry-id=row-1] .card-image-flip') && !document.querySelector('#output [data-entry-id=row-1] #change-printing-row-1')"),true,'Custom art keeps Flip and has no printing selector trigger');
+ await js("document.querySelector('#output [data-entry-id=row-1] .card-image-flip').click()");
+ await wait("document.querySelector('#output [data-entry-id=row-1] img').alt==='Custom back'");
+ assert.equal(await js("document.querySelector('#output [data-entry-id=row-1] img').alt"),'Custom back');
+ await js("document.querySelector('#quantity-add-row-1').click()");
+ assert.match(await js("document.querySelector('#output [data-entry-id=row-1] h3').textContent"),/×3/);
+ await js("document.querySelector('#quantity-remove-row-1').click()");
  assert.equal(await js("document.getElementById('longText').value"),'name,Set\nCustom art,ltr');
  await js("document.getElementById('mtg-tokens').checked=true;[...document.querySelectorAll('button')].find(b=>b.textContent==='Apply preferences').click()");
  assert.equal(await js("document.getElementById('nextCreatePdfBtn').disabled"),true);

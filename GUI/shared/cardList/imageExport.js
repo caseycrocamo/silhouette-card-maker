@@ -3,6 +3,28 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const isImage = (name) => /\.(png|jpe?g|webp)$/i.test(name);
+const IMAGE_LOAD_CONCURRENCY = 6;
+
+async function stageImages(assets, loadImage, io) {
+  const work = assets.values();
+  let failure;
+  async function stageNext() {
+    while (!failure) {
+      const { value, done } = work.next();
+      if (done) return;
+      try {
+        const buffer = await loadImage(value.face);
+        if (!Buffer.isBuffer(buffer) || !buffer.length) throw new Error("Invalid card image.");
+        io.writeFileSync(value.staged, buffer);
+      } catch (error) {
+        failure ??= error instanceof Error ? error : new Error(String(error));
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(assets.size, IMAGE_LOAD_CONCURRENCY) }, stageNext));
+  if (failure) throw failure;
+}
+
 async function exportImages({
   plan,
   mode = "add",
@@ -25,6 +47,7 @@ async function exportImages({
   const pending = [],
     backups = [],
     written = [];
+  const assets = new Map();
   const batch = crypto.randomBytes(6).toString("hex");
   try {
     for (let i = 0; i < plan.length; i++) {
@@ -42,14 +65,14 @@ async function exportImages({
           if (dir === frontDir) throw new Error("Card has no front image.");
           continue;
         }
-        const buffer = await loadImage(face);
-        if (!Buffer.isBuffer(buffer) || !buffer.length)
-          throw new Error("Invalid card image.");
-        const staged = path.join(stage, `${pending.length}.png`);
-        io.writeFileSync(staged, buffer);
-        pending.push({ staged, target: path.join(dir, filename) });
+        const source = typeof face === "string" ? face : face.url ?? face;
+        if (!assets.has(source)) {
+          assets.set(source, { face, staged: path.join(stage, `${assets.size}.png`) });
+        }
+        pending.push({ staged: assets.get(source).staged, target: path.join(dir, filename) });
       }
     }
+    await stageImages(assets, loadImage, io);
     if (mode === "replace")
       for (const dir of [frontDir, doubleSidedDir])
         for (const file of io.readdirSync(dir).filter(isImage)) {

@@ -113,10 +113,16 @@ def test_import_options_reach_url_reader_and_cache_separately(tmp_path):
 
 def test_explicit_source_tokens_do_not_duplicate_generated_tokens(tmp_path):
     importer = MtgImporter(tmp_path)
-    main = {'id': 'main', 'faces': [], 'rawCard': {'layout': 'normal'}}
+    maker = {'id': 'maker', 'faces': [], 'rawCard': {'layout': 'normal'}}
     token = {'id': 'token', 'name': 'Token', 'faces': [], 'rawCard': {'layout': 'token'}}
-    with patch.object(importer, 'resolve', side_effect=[([main], [token]), ([token], [])]):
+
+    def resolve(row, options):
+        return ([maker], [token]) if row['name'] == 'Maker' else ([token], [])
+
+    with patch('plugins.gui_adapters.mtg.scryfall.batch_card_metadata', return_value={}), \
+         patch.object(importer, 'resolve', side_effect=resolve):
         result = importer.import_game({'format': 'default', 'options': {'tokens': True},
-                                       'input': {'kind': 'text', 'value': 'Main\n3 Token'}})
+                                       'input': {'kind': 'text', 'value': 'Maker\n3 Token'}})
     assert len(result['entries']) == 2
+    assert [entry['printing']['id'] for entry in result['entries']] == ['maker', 'token']
     assert result['entries'][1]['qty'] == 3

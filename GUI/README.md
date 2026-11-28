@@ -275,7 +275,9 @@ The panel starts with 25 printings. Select **Load more** to show the next batch.
 
 A checkmark shows the choice in the panel. Select **Use this printing** to apply it to that card entry. The quantity stays the same. **Cancel**, **Close**, and Escape keep the current printing. If printing data or an image fails to load, use its retry action.
 
-MTG card images are cached in memory for the app session. The printing panel, deck preview, and image export share each downloaded image. Changing pages keeps the cache. Closing all app windows or quitting clears it. This cache does not write files to disk.
+MTG imports look up the initial printing for each card in batches. Repeat searches reuse matching cards from the current worker session. The card list and printing panel load thumbnails for nearby cards first. Select **Flip card** to load a back preview. The PDF export uses the full-resolution images for the selected printings and fetches each distinct image once per export.
+
+Downloaded Scryfall previews and print images share an in-memory cache across pages. Closing all app windows or quitting clears it. The card worker can also keep temporary local files for custom images and printings that need special processing.
 
 The card worker runs separately from the PDF worker. Development can use the project virtual environment. Packaged apps require the `card_worker` executable (or `card_worker.exe` on Windows) in `GUI/bin`, with no local Python installation. The standard entrypoint build discovers this worker. Build and copy entrypoints before making a release.
 

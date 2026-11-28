@@ -174,6 +174,36 @@ test("add creates distinct files and cancel leaves output unchanged", async (t) 
   assert.equal(fs.readdirSync(d.frontDir).length, 2);
 });
 
+test("export stages print sources concurrently and reuses them for copies", async (t) => {
+  const d = dirs(t);
+  const sources = Array.from({ length: 9 }, (_, index) => ({
+    url: `https://cards.scryfall.io/png/${index}.png`,
+    previewUrl: `https://cards.scryfall.io/small/${index}.jpg`,
+  }));
+  const seen = [];
+  let active = 0;
+  let peak = 0;
+  const plan = sources.map((front, index) => ({ name: `Card ${index}`, front }));
+  plan.push({ name: "Extra copy", front: { ...sources[0] }, back: { ...sources[1] } });
+  const result = await exportImages({
+    ...d,
+    plan,
+    async loadImage({ url }) {
+      seen.push(url);
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setImmediate(resolve));
+      active--;
+      return Buffer.from(url);
+    },
+  });
+  assert.deepEqual(seen, sources.map(face => face.url));
+  assert.ok(peak > 1 && peak < sources.length);
+  assert.deepEqual(result, { count: 10, files: 11 });
+  const [back] = fs.readdirSync(d.doubleSidedDir);
+  assert.equal(fs.readFileSync(path.join(d.frontDir, back), "utf8"), sources[0].url);
+  assert.equal(fs.readFileSync(path.join(d.doubleSidedDir, back), "utf8"), sources[1].url);
+});
+
 test("legacy cached MTG cards migrate to a fresh resolvable draft", () => {
   const cache = [
     {

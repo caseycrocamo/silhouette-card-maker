@@ -1,5 +1,6 @@
 import io
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch, MagicMock
 import pytest
@@ -10,7 +11,8 @@ from plugins.mtg import deck_formats
 
 @pytest.fixture
 def importer(tmp_path):
-    return MtgImporter(tmp_path)
+    with patch('plugins.gui_adapters.mtg.scryfall.batch_card_metadata', return_value={}):
+        yield MtgImporter(tmp_path)
 
 def png(color='red'):
     data=io.BytesIO(); Image.new('RGB',(8,8),color).save(data,'PNG'); return data.getvalue()
@@ -47,12 +49,22 @@ def test_unsupported_url_reports_failure(importer):
 def test_custom_front_and_back_decode_to_png_without_false_identity(importer):
     row={'id':'1','name':'Custom','provenance':'custom','frontUrl':'https://art.test/front','backUrl':'https://art.test/back'}
     response=SimpleNamespace(content=png(),raise_for_status=lambda:None)
-    with patch.object(importer.http,'get',return_value=response):
+    with patch.object(importer, '_get_http_session', return_value=importer.http), \
+         patch.object(importer.http, 'get', return_value=response):
         cards,tokens=importer.resolve(row,{})
     card=cards[0]
     assert card['custom'] and card['paired'] and 'rawCard' not in card and not tokens
     assert len(card['faces'])==2
     assert all((importer.root/(face['cacheId']+'.png')).read_bytes().startswith(b'\x89PNG') for face in card['faces'])
+
+def test_preview_content_identity_survives_new_cache_files(importer):
+    first = importer.image(png('red'), 'First import')
+    refreshed = importer.image(png('red'), 'Refreshed import')
+    changed = importer.image(png('blue'), 'Changed printing')
+
+    assert first['url'] != refreshed['url']
+    assert first['contentId'] == refreshed['contentId']
+    assert first['contentId'] != changed['contentId']
 
 def test_retry_only_fetches_failed_rows_and_does_not_duplicate_tokens(importer):
     request={'format':'mtgo','input':{'kind':'text','value':'2 Bolt\n1 Island'},'options':{'tokens':True}}
@@ -100,7 +112,8 @@ def test_failed_back_rolls_back_row_images_and_preserves_successful_cache(import
         downloads.append(url)
         if url.endswith('/back'): raise requests.ConnectionError('Back is offline')
         return SimpleNamespace(content=png(),raise_for_status=lambda:None)
-    with patch.object(importer.http,'get',side_effect=download):
+    with patch.object(importer, '_get_http_session', return_value=importer.http), \
+         patch.object(importer.http, 'get', side_effect=download):
         first=importer.import_game(request)
         earlier=first['entries'][0]['printing']['faces'][0]['cacheId']
         assert 'Back is offline' in first['entries'][1]['error']
@@ -244,22 +257,26 @@ def test_card_metadata_image_urls_avoid_extra_api_redirects(importer, double_sid
     raw = {'id': 'fixture', 'name': 'Fixture card', 'set': 'm11', 'collector_number': '146',
            'lang': 'en', 'layout': 'transform' if double_sided else 'normal'}
     if double_sided:
-        raw['card_faces'] = [{'image_uris': {'png': 'https://cards.scryfall.io/front.png'}},
-                             {'image_uris': {'png': 'https://cards.scryfall.io/back.png'}}]
+        raw['card_faces'] = [{'image_uris': {'png': 'https://cards.scryfall.io/front.png', 'small': 'https://cards.scryfall.io/front-small.jpg'}},
+                             {'image_uris': {'png': 'https://cards.scryfall.io/back.png', 'small': 'https://cards.scryfall.io/back-small.jpg'}}]
     else:
-        raw['image_uris'] = {'png': 'https://cards.scryfall.io/front.png'}
+        raw['image_uris'] = {'png': 'https://cards.scryfall.io/front.png', 'small': 'https://cards.scryfall.io/front-small.jpg'}
     def fetch(*args, **kwargs):
         kwargs['art_handler'](raw, 1, 1, 'Fixturecard', 'm11', '146', raw['layout'])
-    response = SimpleNamespace(content=png(), raise_for_status=lambda: None)
     with patch('plugins.gui_adapters.mtg.scryfall.fetch_card', side_effect=fetch), \
          patch('plugins.gui_adapters.mtg.scryfall.fetch_card_art') as legacy_images, \
-         patch.object(importer.http, 'get', return_value=response) as get:
+         patch.object(importer.http, 'get') as get:
         result = importer.import_game({'format': 'default', 'input': {'kind': 'text', 'value': 'Fixture card'}})
     assert not result['errors']
     assert len(result['entries'][0]['printing']['faces']) == (2 if double_sided else 1)
     assert result['entries'][0]['printing']['paired'] == double_sided
-    assert get.call_count == (2 if double_sided else 1)
-    assert get.call_args.kwargs['timeout'] == (5, 30)
+    faces = result['entries'][0]['printing']['faces']
+    assert faces[0]['url'] == 'https://cards.scryfall.io/front.png'
+    assert faces[0]['previewUrl'] == 'https://cards.scryfall.io/front-small.jpg'
+    if double_sided:
+        assert faces[1]['url'] == 'https://cards.scryfall.io/back.png'
+        assert faces[1]['previewUrl'] == 'https://cards.scryfall.io/back-small.jpg'
+    get.assert_not_called()
     legacy_images.assert_not_called()
 
 
@@ -301,14 +318,76 @@ def test_url_to_simple_keeps_a_large_deck_in_one_cache_job(importer):
 def test_shared_deck_import_streams_counts_and_card_images_before_finishing(importer):
     updates = []
     def resolve(row, options):
-        assert len(updates) == (1 if row['name'] == 'Bolt' else 2)
         return [{'id': row['name'], 'name': row['name'], 'faces': []}], []
     with patch.object(importer, 'resolve', side_effect=resolve):
         result = importer.import_game({'format': 'default', 'input': {'kind': 'text', 'value': '2 Bolt\nIsland'}},
                                       on_progress=updates.append)
     assert updates[0] == {'reset': True, 'completed': 0, 'total': 2, 'entries': [], 'errors': []}
     assert [update['completed'] for update in updates] == [0, 1, 2]
-    assert updates[1]['entries'][0]['printing']['id'] == 'Bolt'
-    assert updates[2]['entries'][0]['printing']['id'] == 'Island'
+    streamed = {update['rowIndex']: update['entries'][0]['printing']['id'] for update in updates[1:]}
+    assert streamed == {0: 'Bolt', 1: 'Island'}
     assert len(result['entries']) == 2
     assert len(importer.jobs) == 1
+
+
+def test_parallel_resolution_streams_completion_and_returns_source_order(importer):
+    updates = []
+    fast_row = Event()
+    def resolve(row, options):
+        if row['name'] == 'Slow':
+            assert fast_row.wait(3)
+        return [{'id': row['name'], 'name': row['name'], 'faces': []}], []
+    def progress(update):
+        updates.append(update)
+        if update.get('rowIndex') == 1:
+            fast_row.set()
+    with patch.object(importer, 'resolve', side_effect=resolve):
+        result = importer.import_game({'format': 'default', 'input': {'kind': 'text',
+                                      'value': 'Slow\nFast'}}, on_progress=progress)
+    row_updates = [update for update in updates if 'rowIndex' in update]
+    assert [update['rowIndex'] for update in row_updates] == [1, 0]
+    assert [entry['printing']['id'] for entry in result['entries']] == ['Slow', 'Fast']
+
+
+def test_first_metadata_batch_streams_while_next_batch_waits(importer):
+    first_result = Event()
+    importer.METADATA_BATCH_SIZE = 2
+
+    def fetch(rows, options):
+        if rows[0]['name'] == 'Forest':
+            assert first_result.wait(3)
+        return {}
+
+    def progress(update):
+        if update.get('rowIndex', 2) < 2:
+            first_result.set()
+
+    def resolve(row, options):
+        return [{'id': row['name'], 'name': row['name'], 'faces': []}], []
+
+    request = {'format': 'default', 'input': {'kind': 'text', 'value': 'Bolt\nIsland\nForest'}}
+    with patch('plugins.gui_adapters.mtg.scryfall.batch_card_metadata', side_effect=fetch), \
+         patch.object(importer, 'resolve', side_effect=resolve):
+        result = importer.import_game(request, on_progress=progress)
+    assert [entry['printing']['id'] for entry in result['entries']] == ['Bolt', 'Island', 'Forest']
+
+
+def test_resolved_card_cache_survives_deck_edits_and_ignores_quantity(importer):
+    request = {'format': 'default', 'input': {'kind': 'text', 'value': '2 Lightning Bolt'}}
+    batch_calls = []
+    def batch(rows, options):
+        batch_calls.append([row['name'] for row in rows])
+        return {}
+    bolt = {'id': 'printing', 'setCode': 'M11', 'number': '146', 'faces': []}
+    with patch('plugins.gui_adapters.mtg.scryfall.batch_card_metadata', side_effect=batch), \
+         patch.object(importer, 'resolve', return_value=([bolt], [])) as resolve:
+        first = importer.import_game(request)
+        warm = importer.import_game({'format': 'default', 'input': {'kind': 'text',
+                                       'value': '3 Lightning Bolt'}})
+        edited = importer.import_game({'format': 'default', 'input': {'kind': 'text',
+                                         'value': '4 Lightning Bolt (M11) 146\nIsland'}})
+    assert first['entries'][0]['qty'] == 2
+    assert warm['entries'][0]['qty'] == 3
+    assert edited['entries'][0]['qty'] == 4
+    assert resolve.call_count == 2
+    assert batch_calls == [['Lightning Bolt'], ['Island']]

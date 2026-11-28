@@ -64,7 +64,8 @@ class CardWorker:
                 result = self.mtg_importer.import_game(request, on_progress=on_progress)
                 # Include token faces cached before duplicate token rows are combined.
                 for face in self.mtg_importer.cached_faces():
-                    self.cache[('mtg', face['cacheId'])] = face
+                    if face.get('cacheId'):
+                        self.cache[('mtg', face['cacheId'])] = face
                 return result
             result = self.game_importer.import_game(request)
             for entry in result.get('entries', []):

@@ -7,11 +7,18 @@ function createAdapter(fetcher = fetch, importCards = payload => require("electr
     return response.json();
   }
   function normalize(data) {
+    const faceImage = (face, name) => ({
+      name,
+      url: face?.png || face?.normal || face?.large,
+      ...(typeof face?.small === "string" && /^https:\/\/cards\.scryfall\.io\//.test(face.small)
+        ? { previewUrl: face.small }
+        : {}),
+    });
     const faces = data.image_uris?.png
-      ? [{ name: data.name, url: data.image_uris.png }]
+      ? [faceImage(data.image_uris, data.name)]
       : (data.card_faces || [])
           .filter((f) => f.image_uris?.png)
-          .map((f) => ({ name: f.name, url: f.image_uris.png }));
+          .map((f) => faceImage(f.image_uris, f.name));
     if (!faces.length) throw new Error("No printable image is available.");
     return {
       id: data.id || `${data.set}:${data.collector_number}`,
@@ -36,20 +43,6 @@ function createAdapter(fetcher = fetch, importCards = payload => require("electr
       else
         url += `named?fuzzy=${encodeURIComponent(entry.name)}${entry.setCode ? "&set=" + encodeURIComponent(entry.setCode.toLowerCase()) : ""}`;
       return normalize(await json(url));
-    },
-    async printings(printing) {
-      if (!printing.printsUrl) return [];
-      const data = await json(printing.printsUrl);
-      const sets = new Map();
-      for (const p of data.data || []) {
-        if (p.set && (p.image_uris || p.card_faces))
-          sets.set(p.set, {
-            id: p.set,
-            label: `${p.set_name} [${p.set.toUpperCase()}]`,
-            setCode: p.set,
-          });
-      }
-      return [...sets.values()].sort((a, b) => a.label.localeCompare(b.label));
     },
     serialize(entries) {
       return entries

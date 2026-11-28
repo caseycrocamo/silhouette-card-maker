@@ -218,9 +218,30 @@
   renderOptions();
   get("longText").value = saved.draft;
   get("longText").disabled = false;
+  function changeMtgQuantity(entry, delta) {
+    const index = controller.state.entries.indexOf(entry);
+    const quantity = entry.qty + delta;
+    if (!controller.changeQuantity(entry, delta)) return;
+    if (isUrlFormat() && entry.sourceKey) {
+      const url = get("longText").value.trim();
+      if (urlEdits.url !== url) urlEdits = { url, quantities: {} };
+      urlEdits.quantities[entry.sourceKey] = quantity;
+      save(get("longText").value);
+      renderUrlState(controller.state);
+    }
+    const { entries } = controller.state;
+    const next = entries.includes(entry) ? entry : entries[index] || entries[index - 1];
+    const direction = delta === 1 ? "add" : "remove";
+    const fallback = isImportedUrlDeck() ? resetUrlEdits : get("searchBtn");
+    (next ? get(`quantity-${direction}-${next.id}`) : fallback)?.focus();
+  }
   const controller = createController({
     adapter,
-    onDraft: draft => { get("longText").value = draft; save(draft); },
+    onDraft: draft => {
+      const input = get("longText");
+      if (input.value !== draft) input.value = draft;
+      save(draft);
+    },
     onChange: state => {
       const ready = controller.canExport();
       if (ready && isImportedUrlDeck() && urlDeckPending) {
@@ -236,30 +257,24 @@
       const entries = state.entries.filter(item => item.status === "ready");
       const copies = entries.reduce((count, item) => count + item.qty, 0);
       renderUrlState(state);
+      const statusNote = state.status === "dirty" ? " · Search again after edits" :
+        state.entriesStale ? " · Showing previous results" : "";
+      const progress = state.progress || (game.id !== "mtg" && state.entries.length
+        ? { total: state.entries.length, ready: entries.length } : null);
       get("resultStatus").textContent = state.status === "loading" ?
-        (state.progress ? `Loading cards: ${entries.length} of ${state.progress.total} entries ready` :
-          !state.entries.length ? (isUrlFormat() ? "Fetching deck…" : "Loading cards…") : `Loading cards: ${entries.length} of ${state.entries.length} entries ready`) :
-        `${entries.length} unique cards · ${copies} total cards${state.status === "dirty" ? " · Search again after edits" : ""}`;
-      const displayState = isUrlFormat() && state.status === "loading"
-        ? { ...state, entries: state.entries.filter(entry => entry.status !== "loading") } : state;
-      renderResults(get("output"), displayState, { adapter,
-        onQuantity: game.id === "mtg" && options.format === "url" ? (entry, delta) => {
-          const index = controller.state.entries.indexOf(entry);
-          const quantity = entry.qty + delta;
-          if (!controller.changeQuantity(entry, delta)) return;
-          if (!urlDeckLoaded) {
-            const url = get("longText").value.trim();
-            if (urlEdits.url !== url) urlEdits = { url, quantities: {} };
-            urlEdits.quantities[entry.sourceKey] = quantity;
-          }
-          save(get("longText").value);
-          renderUrlState(controller.state);
-          const next = controller.state.entries.includes(entry) ? entry : controller.state.entries[index] || controller.state.entries[index - 1];
-          (next ? get(`quantity-${delta === 1 ? "add" : "remove"}-${next.id}`) : resetUrlEdits)?.focus();
-        } : undefined,
+        (progress ? `Loading cards: ${progress.ready ?? entries.length} of ${progress.total} entries ready` :
+          isUrlFormat() ? "Fetching deck…" : "Loading cards…") :
+        `${entries.length} unique cards · ${copies} total cards${statusNote}`;
+      renderResults(get("output"), state, {
+        onQuantity: game.id === "mtg" ? changeMtgQuantity : undefined,
         emptyMessage: isUrlFormat() ? "Check the URL, then fetch the cards again." : undefined,
-        onPrinting: controller.changePrinting, onPrintingExact: controller.applyPrinting,
-        onRetry: () => controller.search(state.draft, true),
+        onPrintingExact: game.id === "mtg" ? controller.applyPrinting : undefined,
+        normalizePrinting: adapter.normalize,
+        canRetryImport: adapter.reimportOnRetry,
+        onRetry: () => {
+          closePrintingSelector();
+          controller.search(state.draft, true);
+        },
       });
     },
   });
@@ -284,18 +299,21 @@
     urlDeckPending = nextSaved.urlDeckPending === true;
     urlFetchSelection = {...defaultUrlSelection(),...nextSaved.urlFetchSelection};
     renderPreferences();
-    setAdapterFormat();
     renderOptions();
-    if (lookupChanged) controller.dirty(nextSaved.draft);
-    else save(controller.state.draft);
+    if (lookupChanged) {
+      setAdapterFormat();
+      controller.dirty(nextSaved.draft);
+    } else {
+      save(controller.state.draft);
+    }
     renderUrlState(controller.state);
   };
   get("longText").addEventListener("input", () => {
     urlDeckPending = false;
     get("longText").setCustomValidity("");
     closePrintingSelector();
-    if(game.id === "mtg") adapter.clearSource?.();
-    controller.dirty(get("longText").value);
+    if (game.id === "mtg") adapter.clearSource?.();
+    controller.dirty(get("longText").value, { retainEntries: game.id === "mtg" && !isUrlFormat() });
   });
   for (const [id,key] of [["urlIncludeMaybeboard","include_maybeboard"],["urlIncludeSideboard","include_sideboard"],["urlIncludeTokens","tokens"]]) {
     get(id).addEventListener("change", () => {
@@ -332,7 +350,9 @@
     formControls.forEach(({ control }) => { control.disabled = true; });
     for (const id of ["longText", "nextCreatePdfBtn", "searchBtn", "exportBtn", "gameOptionsBtn"]) get(id).disabled = true;
     get("exportError").textContent = "";
-    for (const control of get("output").querySelectorAll("select,button")) control.disabled = true;
+    const resultControls = [...get("output").querySelectorAll("select,button")]
+      .map(control => ({ control, disabled: control.disabled }));
+    resultControls.forEach(({ control }) => { control.disabled = true; });
     window.showLoadingOverlay?.({ title: "Preparing cards", message: "Checking and saving card images…" });
     try {
       const result = await ipcRenderer.invoke("card-export", { plan: adapter.exportPlan(controller.state.entries, options.workflow) });
@@ -344,7 +364,7 @@
       get("exportError").textContent = error.message || String(error); get("exportError").focus();
     } finally {
       formControls.forEach(({ control, disabled }) => { control.disabled = disabled; });
-      for (const control of get("output").querySelectorAll("select,button")) control.disabled = false;
+      resultControls.forEach(({ control, disabled }) => { control.disabled = disabled; });
       exporting = false;
       get("longText").disabled = false; get("searchBtn").disabled = false; get("gameOptionsBtn").disabled = false;
       get("exportBtn").disabled = !controller.canExport(); get("nextCreatePdfBtn").disabled = !controller.canExport();

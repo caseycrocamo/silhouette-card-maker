@@ -5,9 +5,12 @@ const {pathToFileURL}=require('node:url');
 const root=path.resolve(__dirname,'..'),work=fs.mkdtempSync(path.join(os.tmpdir(),'mtg-url-'));
 let win, metadata, failFetch=false;
 const pending=[],requests=[];
+const artRequests=[];
+const boltFront='https://cards.scryfall.io/small/bolt-front.jpg';
+const boltBack='https://cards.scryfall.io/small/bolt-back.jpg';
 const url='https://archidekt.com/decks/28135484/niko_light_of_hope_blink_and_youll_miss_it';
 const rows=[{id:'one',name:'Bolt',qty:2,setCode:'M11',number:'146'},{id:'two',name:'Island',qty:1,setCode:'M11',number:'234'}];
-const js=code=>win.webContents.executeJavaScript(code);
+const js=code=>win.webContents.executeJavaScript(code).catch(error=>{console.error('Renderer script failed:',code);throw error;});
 async function wait(check,message){const end=Date.now()+10000;while(Date.now()<end){if(await check())return;await new Promise(r=>setTimeout(r,30));}throw Error(message+': '+await js('document.body.innerText'));}
 async function shot(name){await js('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');fs.writeFileSync(path.join(work,name+'.png'),(await win.webContents.capturePage()).toPNG());}
 async function type(value){await js(`document.getElementById('longText').value=${JSON.stringify(value)};document.getElementById('longText').dispatchEvent(new Event('input',{bubbles:true}));`);}
@@ -25,7 +28,7 @@ async function finishDeck(){
  complete.progress({reset:true,completed:0,total:2,entries:[],errors:[]});
  await wait(()=>js("document.getElementById('resultStatus').textContent.includes('0 of 2')"),'Initial loading count');
  complete.progress({completed:1,total:2,entries:[{...rows[0],printing:complete.printing('Bolt')}]});
- await wait(()=>js("document.querySelectorAll('#output article').length===1 && document.querySelector('#output img').complete && !document.querySelector('#output img').hidden"),'First image shown before completion');
+ await wait(()=>js("document.querySelectorAll('#output article').length===1 && document.querySelector('#output img').naturalWidth>0 && !document.querySelector('#output img').hidden"),'First image shown before completion');
  assert.match(await js("document.getElementById('resultStatus').textContent"),/1 of 2/);
  await js("window.firstStreamedImage=document.querySelector('#output img');void 0");
  complete.progress({completed:2,total:2,entries:[{...rows[1],printing:complete.printing('Island')}]});
@@ -41,9 +44,20 @@ async function run(){
  session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_d,done)=>done({cancel:true}));
  ipcMain.handle('updates:get-state',()=>({enabled:false,status:'idle'}));
  const image=pathToFileURL(path.join(root,'test/images/1_mtg.png')).href;
- const backImage=pathToFileURL(path.join(root,'test/images/2_cube.jpg')).href;
- const printing=name=>({id:name,name,setCode:'M11',number:name==='Island'?'234':name==='Plains'?'230':'146',
-  faces:name==='Bolt'?[{name:'Bolt front',url:image},{name:'Bolt back',url:backImage}]:[{url:image}],
+ const previewBytes=new Map([
+  [boltFront,{bytes:fs.readFileSync(path.join(root,'test/images/1_mtg.png')),mimeType:'image/png'}],
+  [boltBack,{bytes:fs.readFileSync(path.join(root,'test/images/2_cube.jpg')),mimeType:'image/jpeg'}],
+ ]);
+ ipcMain.handle('card-image:get',(_event,source)=>{
+  artRequests.push(source);
+  assert.ok(previewBytes.has(source),`Unexpected art request ${source}`);
+  return previewBytes.get(source);
+ });
+ const printing=(name,shifted=false)=>({id:name,name,setCode:'M11',number:name==='Island'?'234':name==='Plains'?'230':'146',
+  faces:name==='Bolt'?[
+   {name:'Bolt front',url:`https://cards.scryfall.io/png/${shifted?'new-':''}bolt-front.png`,previewUrl:boltFront,contentId:'bolt-front'},
+   {name:'Bolt back',url:`https://cards.scryfall.io/png/${shifted?'new-':''}bolt-back.png`,previewUrl:boltBack,contentId:'bolt-back'},
+  ]:[{url:image,contentId:name}],
   rawCard:name==='Bolt'?{id:'Bolt',name:'Bolt',set:'m11',collector_number:'146',layout:'transform'}:undefined});
  ipcMain.handle('card-request',(_e,payload)=>{
   requests.push(payload);
@@ -51,12 +65,15 @@ async function run(){
    if(failFetch)return {entries:[],errors:[{message:'Deck page could not load.'}]};
    return new Promise(resolve=>{metadata=resolve;});
   }
-  if(payload.input.value==='3x Bolt (M11) 146\nPlains (M11) 230')return {entries:[
-   {id:'one',name:'Bolt',qty:3,setCode:'M11',number:'146',printing:printing('Bolt')},
-   {id:'three',name:'Plains',qty:1,setCode:'M11',number:'230',printing:printing('Plains')}],errors:[]};
   return new Promise(resolve=>{
-   const complete=()=>resolve({entries:rows.map(row=>({...row,printing:printing(row.name)})),errors:[]});
-   complete.printing=printing;
+   const isShifted=payload.input.value.includes('Plains (M11) 230');
+   const resultRows=isShifted?[
+    {id:'position-0',name:'Plains',qty:1,setCode:'M11',number:'230'},
+    {id:'position-1',name:'Bolt',qty:3,setCode:'M11',number:'146'},
+   ]:rows;
+   const complete=()=>resolve({entries:resultRows.map(row=>({...row,printing:printing(row.name,isShifted)})),errors:[]});
+   complete.printing=name=>printing(name,isShifted);
+   complete.rows=resultRows;
    complete.progress=progress=>_e.sender.send('card-progress',{progressId:payload.progressId,progress});
    pending.push(complete);
   });
@@ -87,6 +104,7 @@ async function run(){
  assert.equal(await js("document.getElementById('longText').value"),'2x Bolt (M11) 146\nIsland (M11) 234');
  assert.equal(await js("JSON.parse(sessionStorage.getItem('card-list:v1:mtg:default')).draft"),'1 Counterspell');
  await wait(()=>js("[...document.querySelectorAll('#output img')].every(img=>img.complete && img.naturalWidth>0 && !img.hidden)"),'Images decoded');
+ assert.deepEqual(artRequests,[boltFront],'Initial review downloads only the front thumbnail');
  assert.equal(await js(`(() => {
   const row=document.querySelector('[data-entry-id=one]');
   const flip=row.querySelector('.card-image-flip');
@@ -95,8 +113,13 @@ async function run(){
    button.left>=image.left && button.top>=image.top && button.right<=image.right && button.bottom<=image.bottom &&
    image.right-button.right<12 && image.bottom-button.bottom<12;
  })()`),true,'Flip button overlays the bottom-right image corner without nested buttons');
+ const frontSource=await js("document.querySelector('[data-entry-id=one] img').src");
  await js("document.querySelector('[data-entry-id=one] .card-image-flip').click()");
- await wait(()=>js("document.querySelector('[data-entry-id=one] img').alt==='Bolt back' && !document.querySelector('[data-entry-id=one] img').hidden"),'Back face shown');
+ await wait(()=>js(`(() => {
+  const img=document.querySelector('[data-entry-id=one] img');
+  return img.src!==${JSON.stringify(frontSource)} && img.alt==='Bolt back' && !img.hidden;
+ })()`),'Back face shown');
+ assert.deepEqual(artRequests,[boltFront,boltBack],'Flip downloads the back thumbnail on demand');
  assert.equal(await js("Boolean(document.querySelector('#printingSelectorDialog[open]'))"),false,'Flip does not open the printing selector');
  await shot('url-converted');
  const beforeEdits=requests.length;
@@ -107,23 +130,54 @@ async function run(){
  assert.equal(await js("[...document.querySelectorAll('#output img')].every((img,index)=>img===savedImages[index]) && imageRestarts===0"),true,'Removing a copy keeps every decoded image node');
  await click('quantity-add-one');await click('quantity-remove-two');
  assert.equal(await js("document.querySelector('[data-entry-id=one] img')===savedImages[0] && savedImages[0].alt==='Bolt back' && imageRestarts===0"),true,'Removing a card keeps the other image and its selected face');
+ assert.equal(await js("document.activeElement.id"),'quantity-remove-one','Removing a row moves focus to the neighboring card control');
  assert.equal(await js("document.getElementById('longText').value"),'3x Bolt (M11) 146');
  assert.equal(requests.length,beforeEdits);
  // The same textarea now accepts normal Simple card-list edits.
- const edited='3x Bolt (M11) 146\nPlains (M11) 230';
- await type(edited);await js("document.getElementById('longForm').requestSubmit()");
+ const edited='Plains (M11) 230\n3x Bolt (M11) 146';
+ await js("window.keptGrid=document.querySelector('#output .grid');window.keptBolt=document.querySelector('[data-entry-id=one]');window.keptBoltImage=keptBolt.querySelector('img');window.keptImageStarts=0;keptBoltImage.addEventListener('imageloadstart',()=>keptImageStarts++);");
+ await type(edited);
+ assert.equal(await js("document.querySelector('#output .grid')===keptGrid && document.querySelector('[data-entry-id=one]')===keptBolt && keptBolt.querySelector('img')===keptBoltImage && keptBoltImage.alt==='Bolt back'"),true,'Editing retains the grid, matching card, image, and selected face');
+ assert.equal(await js("document.getElementById('nextCreatePdfBtn').disabled && [...document.querySelectorAll('#output [id^=quantity-],#output [id^=change-printing-]')].every(button=>button.disabled)"),true,'Stale results disable quantity, printing, and export actions');
+ await js("document.getElementById('longForm').requestSubmit()");
+ await wait(()=>pending.length===1,'Shifted worker search started');
+ const shifted=pending.shift();
+ shifted.progress({reset:true,completed:0,total:2,entries:[],errors:[]});
+ await wait(()=>js("document.querySelector('#output .grid')===keptGrid && document.querySelector('[data-entry-id=one]')===keptBolt"),'Old results stay visible after progress reset');
+ shifted.progress({completed:1,total:2,entries:[{...shifted.rows[0],printing:shifted.printing('Plains')}]});
+ shifted.progress({completed:2,total:2,entries:[{...shifted.rows[1],printing:shifted.printing('Bolt')}]});
+ shifted();
  await wait(()=>js("!document.getElementById('nextCreatePdfBtn').disabled"),'Edited list ready');
+ assert.equal(await js("document.querySelector('#output .grid')===keptGrid && document.querySelector('[data-entry-id=position-1]')===keptBolt && keptBolt.querySelector('img')===keptBoltImage && keptBoltImage.alt==='Bolt back' && keptImageStarts===0"),true,'A positional ID shift reuses the matching row, content-equivalent image, and selected face without reloading');
  assert.equal(requests.at(-1).format,'default');
  assert.equal(requests.at(-1).input.value,edited);
  assert.equal(await js("document.querySelectorAll('#output article').length"),2);
  await shot('url-edited');
  const sourceFetches=requests.filter(r=>r.parseOnly).length;
  await win.loadFile(path.join(root,'GUI/CardList/decklist.html'),{query:{game:'mtg'}});
+ await wait(()=>pending.length===1,'Saved deck search started');
+ const restored=pending.shift();restored.progress({reset:true,completed:0,total:2,entries:[]});
+ restored.progress({completed:2,total:2,entries:restored.rows.map(row=>({...row,printing:restored.printing(row.name)}))});restored();
  await wait(()=>js("!document.getElementById('nextCreatePdfBtn').disabled"),'Saved text restored');
  assert.equal(requests.filter(r=>r.parseOnly).length,sourceFetches);
  assert.equal(await js("document.getElementById('inputLabel').textContent"),'Deck list');
  assert.equal(await js("document.getElementById('longText').value"),edited);
- for(let i=0;i<3;i++)await click('quantity-remove-one');await click('quantity-remove-three');
+ assert.equal(await js("[...document.querySelectorAll('#output article h3')].map(node=>node.textContent).join('|')"),'Plains ×1|Bolt ×3','Reload restores the explicit saved card order and quantities');
+ const secondEdit=edited.replace('3x Bolt','2x Bolt');
+ await type(secondEdit);await js("document.getElementById('longForm').requestSubmit()");
+ await wait(()=>pending.length===1,'First delayed refresh started');
+ const delayed=pending.shift();delayed.progress({reset:true,completed:0,total:2,entries:[]});
+ delayed.progress({completed:1,total:2,entries:[{...delayed.rows[0],printing:delayed.printing('Plains')}]});
+ const thirdEdit=edited.replace('3x Bolt','4x Bolt');await type(thirdEdit);
+ delayed.progress({completed:2,total:2,entries:[{...delayed.rows[1],name:'Stale card',printing:delayed.printing('Bolt')}]});delayed();
+ await new Promise(resolve=>setTimeout(resolve,50));
+ assert.equal(await js(`document.getElementById('longText').value===${JSON.stringify(thirdEdit)} && document.getElementById('nextCreatePdfBtn').disabled`),true,'A second edit rejects stale progress and completion');
+ await js("document.getElementById('longForm').requestSubmit()");await wait(()=>pending.length===1,'Latest edited search started');
+ const latest=pending.shift();latest.progress({reset:true,completed:0,total:2,entries:[]});
+ latest.progress({completed:2,total:2,entries:latest.rows.map(row=>({...row,printing:latest.printing(row.name)}))});latest();
+ await wait(()=>js("!document.getElementById('nextCreatePdfBtn').disabled"),'Latest edited list ready');
+ assert.equal(await js("document.getElementById('longText').value"),edited,'The final current result serializes after stale work is rejected');
+ for(let i=0;i<3;i++)await click('quantity-remove-position-1');await click('quantity-remove-position-0');
  assert.equal(await js("document.getElementById('longText').value"),'');
  assert.equal(await js("document.getElementById('nextCreatePdfBtn').disabled"),true);
  assert.equal(await js("document.getElementById('resetUrlEditsBtn').hidden"),false);

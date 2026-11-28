@@ -50,6 +50,30 @@ test("clearing a session drops image bytes and the next session downloads again"
   assert.equal(calls, 2);
 });
 
+test("the byte budget evicts least recently used images and preserves in-flight requests", async () => {
+  const second = "https://cards.scryfall.io/second.png";
+  const third = "https://cards.scryfall.io/third.png";
+  const pendingUrl = "https://cards.scryfall.io/pending.png";
+  const requested = [];
+  let complete;
+  const cache = createImageCache(async source => {
+    requested.push(source);
+    if (source === pendingUrl) return new Promise(resolve => { complete = resolve; });
+    return image();
+  }, { maxBytes: 6 });
+  const pending = cache.get(pendingUrl);
+  await cache.get(url);
+  await cache.get(second);
+  await cache.get(url);
+  await cache.get(third);
+  assert.equal(cache.get(pendingUrl), pending);
+  await cache.get(url);
+  await cache.get(second);
+  complete(image());
+  await pending;
+  assert.deepEqual(requested, [pendingUrl, url, second, third, second]);
+});
+
 test("clearing aborts downloads and late responses cannot refill the cache", async () => {
   let complete, signal;
   const cache = createImageCache(async (_url, options) => {

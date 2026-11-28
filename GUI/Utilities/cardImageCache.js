@@ -2,6 +2,7 @@
 
 const path = require("node:path");
 const { ReadableStream } = require("node:stream/web");
+const SESSION_IMAGE_LIMIT = 128 * 1024 * 1024;
 
 // net.fetch converts every response header to a WHATWG Headers object. Electron
 // 27 can throw outside the promise when a filename header contains Unicode.
@@ -67,12 +68,28 @@ function imageUrl(value) {
 
 // The main process owns the bytes so they survive page navigation. Nothing is
 // written to disk, including Chromium's HTTP cache.
-function createImageCache(fetchImage) {
+function createImageCache(fetchImage, { maxBytes = SESSION_IMAGE_LIMIT } = {}) {
   const entries = new Map();
   let generation = 0;
+  let cachedBytes = 0;
+
+  function keepWithinBudget() {
+    for (const [url, entry] of entries) {
+      if (cachedBytes <= maxBytes) break;
+      if (!entry.size) continue;
+      entries.delete(url);
+      cachedBytes -= entry.size;
+    }
+  }
+
   function get(value) {
     const url = imageUrl(value);
-    if (entries.has(url)) return entries.get(url).promise;
+    const cached = entries.get(url);
+    if (cached) {
+      entries.delete(url);
+      entries.set(url, cached);
+      return cached.promise;
+    }
     const controller = new AbortController();
     const token = generation;
     const entry = { controller };
@@ -103,7 +120,11 @@ function createImageCache(fetchImage) {
         }
         if (!length) throw new Error("Card image is empty.");
         if (token !== generation || controller.signal.aborted) throw new Error("Card image request canceled.");
-        return { bytes: Buffer.concat(chunks), mimeType };
+        const bytes = Buffer.concat(chunks, length);
+        entry.size = length;
+        cachedBytes += length;
+        keepWithinBudget();
+        return { bytes, mimeType };
       } catch (error) {
         controller.abort();
         if (entries.get(url) === entry) entries.delete(url);
@@ -118,6 +139,7 @@ function createImageCache(fetchImage) {
     generation++;
     for (const entry of entries.values()) entry.controller.abort();
     entries.clear();
+    cachedBytes = 0;
   }
   return { get, clear };
 }

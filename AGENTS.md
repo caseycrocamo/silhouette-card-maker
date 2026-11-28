@@ -1,5 +1,13 @@
 # Agent Instructions
 
+## Subagent Model
+
+**Always use Luna for every subagent in this repository.** Set `model: "gpt-6-luna"` explicitly on every `spawn_agent` call, including calls that set an `agent_type`. Set `fork_turns: "none"` so the model override takes effect, and give the agent the context it needs in its task message. If Luna is unavailable, stop delegating and tell the user. Use another model only if the user explicitly requests it.
+
+## Run the Project for Local Testing
+
+**Always run Silhouette Card Maker locally after implementing a change or fixing a bug.** Run `npm run dev` from the repository root to build the CSS and launch Electron with the current source. If a development instance is already running, restart it so it loads the latest changes. Verify that the new window opened and leave it running for the user to test.
+
 ## Non-Interactive Shell Commands
 
 **ALWAYS use non-interactive flags** with file operations to avoid hanging on confirmation prompts.

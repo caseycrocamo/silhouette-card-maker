@@ -84,6 +84,15 @@ test('two-face previews use both approved image URLs and reject unsafe sources',
  assert.deepEqual(getPrintingImages({card_faces:[{image_uris:{normal:'https://cards.scryfall.io/front.png'}},{image_uris:{png:'https://cards.scryfall.io/back.png'}}]}),['https://cards.scryfall.io/front.png','https://cards.scryfall.io/back.png']);
  for(const source of ['javascript:alert(1)','file:///etc/passwd','https://example.com/card.png'])assert.deepEqual(getPrintingImages({image_uris:{normal:source}}),[]);
 });
+test('MTG card faces keep the PNG source and carry only safe Scryfall thumbnails',()=>{
+ const {createAdapter}=require('../GUI/CardList/adapters/mtg');
+ const adapter=createAdapter();
+ const normalized=adapter.normalize({id:'card',name:'Card',set:'tst',collector_number:'1',image_uris:{png:'https://cards.scryfall.io/png/card.png',small:'https://cards.scryfall.io/small/card.jpg'}});
+ assert.equal(normalized.faces[0].url,'https://cards.scryfall.io/png/card.png');
+ assert.equal(normalized.faces[0].previewUrl,'https://cards.scryfall.io/small/card.jpg');
+ const customHost=adapter.normalize({id:'card',name:'Card',set:'tst',collector_number:'1',image_uris:{png:'https://cards.scryfall.io/png/card.png',small:'https://example.com/card.jpg'}});
+ assert.equal(customHost.faces[0].previewUrl,undefined);
+});
 test('treatment labels distinguish borderless, showcase, retro, and regular printings',()=>{
  assert.equal(getPrintingTreatment({border_color:'borderless'}),'Borderless');
  assert.equal(getPrintingTreatment({frame_effects:['showcase']}),'Showcase');

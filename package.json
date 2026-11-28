@@ -21,7 +21,7 @@
     "test:template-tools-ui": "GUI/node_modules/.bin/electron tests/template-tools-smoke.cjs",
     "test:printer-calibration-ui": "GUI/node_modules/.bin/electron tests/printer-calibration-smoke.cjs",
     "test:game-plugins-ui": "GUI/node_modules/.bin/electron tests/game-plugins-smoke.cjs",
-    "test:gui-backends": "python -m pytest tests/test_gui_game_imports.py tests/test_gui_worker_parity.py tests/test_template_worker.py tests/test_calibration_generation.py tests/test_game_catalog.py tests/test_gui_game_formats.py tests/test_printer_offset_parity.py tests/test_mtg_gui_imports.py tests/test_mtg_url_sections.py tests/test_mtg_selection_options.py tests/test_translation_gui_parity.py tests/test_studio_worker.py -q",
+    "test:gui-backends": "python -m pytest tests/test_gui_game_imports.py tests/test_gui_worker_parity.py tests/test_template_worker.py tests/test_calibration_generation.py tests/test_game_catalog.py tests/test_gui_game_formats.py tests/test_printer_offset_parity.py tests/test_mtg_gui_imports.py tests/test_mtg_url_sections.py tests/test_mtg_selection_options.py tests/test_scryfall_batch_metadata.py tests/test_translation_gui_parity.py tests/test_studio_worker.py -q",
     "test:gui-parity-ui": "GUI/node_modules/.bin/electron tests/gui-parity-smoke.cjs",
     "test:mtg-imports-ui": "GUI/node_modules/.bin/electron tests/mtg-imports-smoke.cjs",
     "test:mtg-url-ui": "GUI/node_modules/.bin/electron tests/mtg-url-smoke.cjs",

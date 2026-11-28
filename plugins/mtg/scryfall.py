@@ -4,6 +4,7 @@ from typing import List, Optional, Tuple
 from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 import requests
 import time
+import threading
 
 from PIL import Image
 
@@ -12,6 +13,52 @@ from .common import remove_nonalphanumeric, ScryfallLanguage, to_scryfall_api_la
 double_sided_layouts = ['transform', 'modal_dfc', 'double_faced_token', 'reversible_card', 'meld']
 
 session = requests.Session()
+_thread_sessions = threading.local()
+_request_start_lock = threading.Lock()
+_next_request_start = 0.0
+_next_search_start = 0.0
+_api_cooldown_until = 0.0
+_API_MIN_INTERVAL = 0.11
+_SEARCH_MIN_INTERVAL = 0.5
+_SEARCH_PATHS = frozenset(('/cards/collection', '/cards/named', '/cards/search', '/cards/random'))
+
+
+def _http_session():
+    """Return a requests session owned by the current worker thread."""
+    if threading.current_thread() is threading.main_thread():
+        return session
+    current = getattr(_thread_sessions, 'session', None)
+    if current is None:
+        current = requests.Session()
+        _thread_sessions.session = current
+    return current
+
+
+def _pace_api_request(url: str) -> None:
+    """Space API request starts globally, while allowing CDN transfers to overlap."""
+    global _next_request_start, _next_search_start
+    parsed = urlparse(url)
+    if parsed.hostname != 'api.scryfall.com':
+        return
+    is_search = parsed.path.rstrip('/') in _SEARCH_PATHS
+    while True:
+        with _request_start_lock:
+            now = time.monotonic()
+            next_start = max(_next_request_start, _api_cooldown_until, _next_search_start if is_search else 0)
+            delay = max(0.0, next_start - now)
+            if delay == 0:
+                _next_request_start = now + _API_MIN_INTERVAL
+                if is_search:
+                    _next_search_start = now + _SEARCH_MIN_INTERVAL
+                return
+        time.sleep(delay)
+
+
+def _delay_api_after_rate_limit() -> None:
+    """Apply the provider's cooldown to all concurrent API callers."""
+    global _api_cooldown_until
+    with _request_start_lock:
+        _api_cooldown_until = max(_api_cooldown_until, time.monotonic() + 30.0)
 
 def append_search_filter(uri: str, filter_term: str) -> str:
     parsed = urlparse(uri)
@@ -39,31 +86,88 @@ def request_scryfall(
     query: str,
     params: dict = None,
     retry_count: int = 0,
+    json: dict = None,
 ) -> requests.Response:
-    r = session.get(query, params=params, headers = {'user-agent': 'silhouette-card-maker/0.1', 'accept': '*/*'}, timeout=(5, 30))
+    _pace_api_request(query)
+    headers = {'user-agent': 'silhouette-card-maker/0.1', 'accept': 'application/json;q=0.9,*/*;q=0.8'}
+    http = _http_session()
+    if json is None:
+        r = http.get(query, params=params, headers=headers, timeout=(5, 30))
+    else:
+        r = http.post(query, json=json, headers=headers, timeout=(5, 30))
 
     # Rate limit check - Scryfall requires 30 second wait per their documentation
     if r.status_code == 429:
+        _delay_api_after_rate_limit()
         if retry_count >= 3:
             print(f"Warning: Hit rate limit 3 times for {query}, giving up after 30s wait")
             raise requests.exceptions.HTTPError(f"Max retries (3) exceeded for Scryfall API: {query}", response=r)
         print(f"Hit Scryfall rate limit (429), waiting 30 seconds before retry {retry_count + 1}/3...")
-        time.sleep(30)
-        return request_scryfall(query, params, retry_count + 1)
+        return request_scryfall(query, params, retry_count + 1, json=json)
 
     r.raise_for_status()
 
-    # Apply rate limiting per Scryfall API documentation
-    # See: https://scryfall.com/docs/api/rate-limits
-    # Note: Direct image downloads from *.scryfall.io CDN have NO rate limits
-
-    if "cards/search" in query or "cards/named" in query:
-        time.sleep(0.5)   # Search/named endpoints: 2 requests/second (500ms delay)
-    elif 'api.scryfall.com' in query:
-        time.sleep(0.1)  # All other API methods: 10 requests/second (100ms delay)
-    # else: No rate limiting needed for direct image downloads from *.scryfall.io CDN
-
     return r
+
+
+def lookup_descriptor(row, options=None):
+    """Build a stable descriptor shared by the importer and card fetcher."""
+    set_code = row.get('setCode') or row.get('set') or ''
+    number = row.get('number') or row.get('collector_number') or ''
+    if set_code and number and not (options or {}).get('ignore_set_and_collector_number'):
+        return ('set_collector', str(set_code).lower(), str(number))
+    name = row.get('name') or ''
+    return ('name', str(name)) if name else None
+
+
+def batch_card_metadata(rows, options=None):
+    """Fetch card metadata in Scryfall collection batches (maximum 75 identifiers)."""
+    descriptors = {'set_collector': {}, 'name': {}}
+    for row in rows:
+        descriptor = lookup_descriptor(row, options)
+        if descriptor:
+            descriptors[descriptor[0]].setdefault(descriptor, None)
+
+    found = {}
+    for kind, items in descriptors.items():
+        requested = list(items)
+        for offset in range(0, len(requested), 75):
+            chunk = requested[offset:offset + 75]
+            chunk_keys = set(chunk)
+            identifiers = []
+            for descriptor in chunk:
+                if kind == 'set_collector':
+                    identifiers.append({'set': descriptor[1], 'collector_number': descriptor[2]})
+                else:
+                    identifiers.append({'name': descriptor[1]})
+            try:
+                response = request_scryfall(
+                    'https://api.scryfall.com/cards/collection',
+                    json={'identifiers': identifiers},
+                ).json()
+            except requests.exceptions.HTTPError as error:
+                if error.response is not None and error.response.status_code == 429:
+                    # Do not turn an exhausted batch rate limit into many single lookups.
+                    raise
+                # Let the existing per-card path retry lookups when a batch is rejected.
+                continue
+            except requests.exceptions.RequestException:
+                # Let the existing per-card path retry lookups when a batch is rejected.
+                continue
+            requested_names = {}
+            if kind == 'name':
+                for descriptor in chunk:
+                    requested_names.setdefault(descriptor[1].casefold(), []).append(descriptor)
+            for card in response.get('data', []):
+                # Collection can resolve a name to a different card (for example a fuzzy
+                # match); only accept exact case-insensitive name matches here.
+                name_descriptors = requested_names.get(str(card.get('name', '')).casefold(), [])
+                for name_descriptor in name_descriptors:
+                    found[name_descriptor] = card
+                set_descriptor = ('set_collector', str(card.get('set', '')).lower(), str(card.get('collector_number', '')))
+                if set_descriptor in chunk_keys:
+                    found[set_descriptor] = card
+    return found
 
 def save_card_art_copies(data: bytes, output_dir: str, index: int, clean_card_name: str, quantity: int) -> None:
     for counter in range(quantity):
@@ -241,6 +345,7 @@ def fetch_card(
     front_img_dir: str,
     double_sided_dir: str,
     art_handler=None,
+    card_data=None,
 ):
     def emit_art(*args, **kwargs):
         if art_handler is not None:
@@ -256,7 +361,7 @@ def fetch_card(
         card_info_query = f"https://api.scryfall.com/cards/{card_set.lower()}/{card_collector_number}"
 
         # Query for card info
-        card_json = request_scryfall(card_info_query).json()
+        card_json = card_data if card_data is not None else request_scryfall(card_info_query).json()
 
         emit_art(
             index,
@@ -299,7 +404,7 @@ def fetch_card(
 
         # Query for card info (use params= for correct URL encoding of accented/special chars)
         try:
-            card_json = request_scryfall('https://api.scryfall.com/cards/named', params={'exact': name}).json()
+            card_json = card_data if card_data is not None else request_scryfall('https://api.scryfall.com/cards/named', params={'exact': name}).json()
         except requests.exceptions.HTTPError as e:
             if e.response is None or e.response.status_code != 404:
                 raise
