@@ -13,8 +13,8 @@ test('release selection excludes drafts and prereleases and normalizes v tags', 
     { tag_name: 'v1.3.9', prerelease: false, draft: false },
   ], '1.3.0');
   assert.equal(result.version, '1.4.0');
-  assert.equal(result.releaseNotes, 'Notes');
-  assert.equal(result.releaseUrl, 'https://github.com/caseycrocamo/silhouette-card-maker/releases');
+  assert.deepEqual(result.releaseNotes, { format: 'markdown', content: 'Notes' });
+  assert.equal(result.releaseUrl, 'https://github.com/caseycrocamo/silhouette-card-maker/releases/tag/v1.4.0');
 });
 
 test('release selection does not return invalid versions or downgrades', () => {

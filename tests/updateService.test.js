@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { createUpdateService, detectInstallTarget, FIRST_CHECK_DELAY } = require('../GUI/Utilities/updateService');
+const { normalizeReleaseNotes, MAX_NOTES_LENGTH } = require('../GUI/Utilities/releaseNotes');
 
 async function fixture(overrides = {}) {
   const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'scm-update-'));
@@ -72,7 +73,26 @@ test('manual fallback reports stable releases and never claims in-app installati
   await service.checkForUpdates();
   assert.equal(service.getState().status, 'available');
   assert.equal(service.getState().canInstall, false);
-  assert.equal(service.getState().releaseNotes, 'Notes');
+  assert.deepEqual(service.getState().releaseNotes, { sections: [{ version: '', format: 'markdown', content: 'Notes' }] });
+});
+
+test('release notes normalization preserves formats and order within the payload limit', () => {
+  assert.deepEqual(normalizeReleaseNotes({ format: 'markdown', content: '# Title\n\nText' }), {
+    sections: [{ version: '', format: 'markdown', content: '# Title\n\nText' }],
+  });
+  assert.deepEqual(normalizeReleaseNotes('<h2>Title</h2><p>Text</p>').sections[0].format, 'html');
+  assert.deepEqual(normalizeReleaseNotes('Plain text').sections[0].format, 'markdown');
+  const versioned = normalizeReleaseNotes([
+    { version: '1.3.0', note: '<h2>First</h2>' },
+    { version: '1.2.0', note: 'Second' },
+  ]);
+  assert.deepEqual(versioned.sections.map(section => [section.version, section.format, section.content]), [
+    ['1.3.0', 'html', '<h2>First</h2>'], ['1.2.0', 'markdown', 'Second'],
+  ]);
+  assert.equal(normalizeReleaseNotes(''), '');
+  const oversized = normalizeReleaseNotes('x'.repeat(MAX_NOTES_LENGTH + 100));
+  assert.equal(oversized.sections[0].content.length, MAX_NOTES_LENGTH);
+  assert.equal(oversized.sections.reduce((length, section) => length + section.content.length + (section.version ? section.version.length + 4 : 0), 0), MAX_NOTES_LENGTH);
 });
 
 test('install preparation failure releases the job lock and exposes a safe error', async (t) => {

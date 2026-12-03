@@ -15,12 +15,13 @@ const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'silhouette-update-ui
 const calls = [];
 const windows = new Set();
 const rendererErrors = [];
+const noteResourceRequests = [];
 let state = {
   status: 'available', currentVersion: '1.1.0', availableVersion: '1.2.0',
   automaticChecks: true, lastCheckedAt: '2026-10-14T12:00:00.000Z',
-  releaseNotes: '<img src=x onerror=alert(1)>\n' + Array.from({ length: 180 }, (_, index) => `Smoke release note ${index + 1}: a long release description for viewport layout checks.`).join('\n'),
+  releaseNotes: { sections: [{ format: 'html', content: '<h2>Security &amp; updates</h2><p>Safe <strong>release</strong> notes. <a href="https://github.com/caseycrocamo/silhouette-card-maker/releases/tag/v1.2.0" onclick="alert(1)">release link</a> <a href="javascript:alert(1)">invalid link</a><img src="https://remote.example/pixel" onerror="alert(1)"><p><strong>malformed</p> ending' + Array.from({ length: 180 }, (_, index) => `<p>Smoke release note ${index + 1}: a long release description for viewport layout checks.</p>`).join('') }] },
   progress: 0, canInstall: true, error: null, notificationVisible: true,
-  enabled: true, releaseUrl: 'https://github.com/caseycrocamo/silhouette-card-maker/releases'
+  enabled: true, releaseUrl: 'https://github.com/caseycrocamo/silhouette-card-maker/releases/tag/v1.2.0'
 };
 let mainWindow;
 let quitting = false;
@@ -55,6 +56,7 @@ service.dismissUpdate = () => {
   return service.setState({ notificationVisible: false });
 };
 service.openReleasePage = () => { calls.push(['updates:open-release']); return true; };
+service.openNoteLink = url => { calls.push(['updates:open-note-link', url]); return true; };
 service.cancelDownload = () => {
   calls.push(['updates:cancel-download']);
   return service.setState({ status: 'available', progress: 0 });
@@ -105,7 +107,8 @@ async function assertBanner(relativePath, expectedStatus) {
       exists: Boolean(banner), visible: Boolean(banner && !banner.classList.contains('hidden')),
       text: banner ? banner.textContent : '',
       status: window.__silhouetteUpdateControls && window.__silhouetteUpdateControls.getState()?.status,
-      noteElement: banner && banner.querySelector('img'),
+      noteImageCount: banner && banner.querySelectorAll('img').length,
+      noteAttributes: banner && [...banner.querySelectorAll('#sharedUpdateBannerNotes *')].flatMap(node => [...node.attributes].map(attribute => attribute.name)).filter(name => !['href', 'rel', 'data-release-url'].includes(name)),
       viewportHeight: window.innerHeight,
       bannerRect: banner && (() => { const rect = banner.getBoundingClientRect(); return { top: rect.top, bottom: rect.bottom, height: rect.height, maxHeight: getComputedStyle(banner).maxHeight }; })(),
       notesBox: banner && (() => { const notes = banner.querySelector('#sharedUpdateBannerNotes'); return { height: notes.clientHeight, scrollHeight: notes.scrollHeight }; })(),
@@ -116,7 +119,7 @@ async function assertBanner(relativePath, expectedStatus) {
   if (result.status !== expectedStatus) throw new Error(`Expected ${expectedStatus} on ${relativePath}, got ${result.status}`);
   const expectedLabel = expectedStatus === 'downloading' ? 'Downloading update' : '1.2.0';
   if (!result.text.includes(expectedLabel)) throw new Error(`Update status/version missing from banner on ${relativePath}`);
-  if (result.noteElement) throw new Error(`Release notes were interpreted as HTML on ${relativePath}`);
+  if (result.noteImageCount || result.noteAttributes.length) throw new Error(`Unsafe release note markup survived in ${relativePath}: ${JSON.stringify(result)}`);
   if (result.bannerRect.height > result.viewportHeight - result.bannerRect.top || result.bannerRect.bottom > result.viewportHeight) {
     throw new Error(`Update banner exceeds the viewport on ${relativePath}: ${JSON.stringify(result.bannerRect)}`);
   }
@@ -131,7 +134,10 @@ async function assertBanner(relativePath, expectedStatus) {
 async function run() {
   app.setPath('userData', tempUserData);
   await app.whenReady();
-  session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (_details, callback) => callback({ cancel: true }));
+  session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
+    if (details.url.includes('remote.example')) noteResourceRequests.push(details.url);
+    callback({ cancel: true });
+  });
   installMocks();
   mainWindow = new BrowserWindow({
     show: false, width: 800, height: 600,
@@ -151,12 +157,30 @@ async function run() {
   const settings = await mainWindow.webContents.executeJavaScript(`({
     version: document.getElementById('updateCurrentVersion').textContent,
     notes: document.getElementById('updateReleaseNotes').textContent,
+    heading: document.getElementById('updateReleaseNotes').querySelector('h2')?.textContent,
     noteImageCount: document.getElementById('updateReleaseNotes').querySelectorAll('img').length,
+    noteAttributes: [...document.getElementById('updateReleaseNotes').querySelectorAll('*')].flatMap(node => [...node.attributes].map(attribute => attribute.name)).filter(name => !['href', 'rel', 'data-release-url'].includes(name)),
+    linkHref: document.getElementById('updateReleaseNotes').querySelector('a')?.getAttribute('href'),
+    linkCount: document.getElementById('updateReleaseNotes').querySelectorAll('a').length,
     status: document.getElementById('updateStatus').textContent
   })`);
-  if (settings.version !== '1.1.0' || settings.noteImageCount !== 0 || !settings.notes.includes('<img')) {
+  if (settings.version !== '1.1.0' || settings.noteImageCount !== 0 || settings.heading !== 'Security & updates' || !settings.notes.includes('Safe release notes.') || !settings.notes.includes('invalid link') || settings.linkCount !== 1 || settings.linkHref !== '#release-note-link' || settings.noteAttributes.length) {
     throw new Error(`Settings did not safely render mocked update state: ${JSON.stringify(settings)}`);
   }
+  if (noteResourceRequests.length) throw new Error(`Release note content loaded a remote resource: ${noteResourceRequests.join(', ')}`);
+  await mainWindow.webContents.executeJavaScript(`document.querySelector('#updateReleaseNotes a').click()`);
+  await wait(50);
+  if (!calls.some(call => call[0] === 'updates:open-note-link' && call[1] === 'https://github.com/caseycrocamo/silhouette-card-maker/releases/tag/v1.2.0')) {
+    throw new Error('Release note link did not use validated update IPC.');
+  }
+  service.setState({ releaseNotes: { sections: [{ format: 'markdown', content: '# Markdown notes\n\n- First item\n- Second item\n\nUse **bold** and [a safe link](../tag/v1.2.0).' }] } });
+  await wait(50);
+  const markdownSettings = await mainWindow.webContents.executeJavaScript(`({ heading: document.querySelector('#updateReleaseNotes h1')?.textContent, items: [...document.querySelectorAll('#updateReleaseNotes li')].map(item => item.textContent), link: document.querySelector('#updateReleaseNotes a')?.dataset.releaseUrl })`);
+  if (markdownSettings.heading !== 'Markdown notes' || markdownSettings.items.join(',') !== 'First item,Second item' || markdownSettings.link !== 'https://github.com/caseycrocamo/silhouette-card-maker/releases/tag/v1.2.0') {
+    throw new Error(`Markdown release notes were not projected safely: ${JSON.stringify(markdownSettings)}`);
+  }
+  service.setState({ releaseNotes: { sections: [{ format: 'html', content: '<h2>Security &amp; updates</h2><p>Safe <strong>release</strong> notes. <a href="https://github.com/caseycrocamo/silhouette-card-maker/releases/tag/v1.2.0" onclick="alert(1)">release link</a> <a href="javascript:alert(1)">invalid link</a><img src="https://remote.example/pixel" onerror="alert(1)"><p><strong>malformed</p> ending' + Array.from({ length: 180 }, (_, index) => `<p>Smoke release note ${index + 1}: a long release description for viewport layout checks.</p>`).join('') }] } });
+  await wait(50);
   await mainWindow.webContents.executeJavaScript(`(() => {
     const checkbox = document.getElementById('automaticUpdateChecks');
     checkbox.checked = false;
@@ -194,7 +218,7 @@ async function run() {
   if (!calls.some(call => call[0] === 'updates:install') || state.status !== 'ready-to-install' || !cancelled.visible || !cancelled.error.includes('Restart cancelled')) {
     throw new Error(`Cancelled install did not preserve ready state and show the error: ${JSON.stringify(cancelled)}`);
   }
-  console.log('Update UI Electron smoke passed: real update IPC sender validation, all four pages, plain-text notes, toggle/download actions, progress, and cancelled-install recovery.');
+  console.log('Update UI Electron smoke passed: safe Markdown and HTML notes, all four pages, link IPC, toggle/download actions, progress, and cancelled-install recovery.');
 }
 
 const hardTimeout = setTimeout(() => {

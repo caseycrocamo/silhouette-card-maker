@@ -1,6 +1,7 @@
 (() => {
 const path = require('path');
 const updateControls = require(path.join(__dirname, '../shared/updateControls.js'));
+const { renderReleaseNotes } = require(path.join(__dirname, '../Utilities/releaseNotes.js'));
 const { createButton } = require(path.join(__dirname, '../shared/button.js'));
 
 class Navbar extends HTMLElement {
@@ -209,15 +210,26 @@ class Navbar extends HTMLElement {
             state.status === 'downloading' ? 'Downloading update' :
             state.status === 'ready-to-install' ? 'Update is ready to install' : 'Update could not be completed';
         banner.appendChild(heading);
-        const details = document.createElement('p');
-        details.className = 'text-sm mb-3 whitespace-pre-wrap';
+        const details = document.createElement('div');
+        details.className = 'release-notes text-sm break-words mb-3';
         details.id = 'sharedUpdateBannerNotes';
         details.style.maxHeight = '6rem';
         details.style.overflowY = 'auto';
-        details.textContent = state.status === 'downloading' ? `${Math.round(state.progress || 0)}% downloaded` :
-            state.status === 'ready-to-install' ? `Version ${state.availableVersion} is ready.` :
-            state.status === 'error' ? (state.error || 'Try again or open the release page.') :
-            `${state.canInstall ? '' : 'This update must be installed outside the app. Open the release page, download the installer, and quit before replacing the app.\n\n'}${state.releaseNotes || 'A newer version is ready to download.'}`;
+        if (state.status === 'available') {
+            if (!state.canInstall) {
+                const installNote = document.createElement('p');
+                installNote.className = 'text-sm mb-2';
+                installNote.textContent = 'This update must be installed outside the app. Open the release page, download the installer, and quit before replacing the app.';
+                banner.appendChild(installNote);
+            }
+            if (state.releaseNotes && state.releaseNotes.sections && state.releaseNotes.sections.length) {
+                renderReleaseNotes(details, state.releaseNotes, state.releaseUrl, updateControls.openNoteLink);
+            } else details.textContent = 'A newer version is ready to download.';
+        } else {
+            details.textContent = state.status === 'downloading' ? `${Math.round(state.progress || 0)}% downloaded` :
+                state.status === 'ready-to-install' ? `Version ${state.availableVersion} is ready.` :
+                (state.error || 'Try again or open the release page.');
+        }
         banner.appendChild(details);
         if (state.status === 'downloading') {
             const progress = document.createElement('progress');

@@ -3,6 +3,7 @@ const { ipcRenderer } = require('electron');
 const path = require('path');
 const { getOutputDir } = require('../shared/constants');
 const updateControls = require(path.join(__dirname, '../shared/updateControls.js'));
+const { renderReleaseNotes } = require(path.join(__dirname, '../Utilities/releaseNotes.js'));
 const { readPageSize, savePageSize } = require(path.join(__dirname, '../shared/printingPreferences.js'));
 
 function formatLastChecked(value) {
@@ -34,7 +35,7 @@ function renderUpdateState(state) {
     byId('updateStatus').textContent = labels[state.status] || 'Update status is unavailable.';
     byId('updateError').hidden = !state.error;
     byId('updateError').textContent = state.error || '';
-    byId('updateReleaseNotes').textContent = state.releaseNotes || '';
+    renderReleaseNotes(byId('updateReleaseNotes'), state.releaseNotes, state.releaseUrl, updateControls.openNoteLink);
     const progress = byId('updateProgress');
     progress.value = Number(state.progress) || 0;
     progress.hidden = state.status !== 'downloading';

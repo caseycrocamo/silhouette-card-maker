@@ -1,5 +1,7 @@
 const path = require('node:path');
 const { fileURLToPath } = require('node:url');
+const { safeLink } = require('./releaseNotes');
+const { RELEASES_URL } = require('./releaseProvider');
 
 function isTrustedUpdateSender(event, guiRoot) {
   try {
@@ -25,6 +27,11 @@ function registerUpdateIpc({ ipcMain, BrowserWindow, service, guiRoot = path.res
     'updates:install': () => service.installUpdate(),
     'updates:dismiss': () => service.dismissUpdate(),
     'updates:open-release': () => service.openReleasePage(),
+    'updates:open-note-link': async value => {
+      const destination = typeof value === 'string' && safeLink(value, RELEASES_URL);
+      if (!destination) throw new Error('Release note links must use a valid HTTPS URL.');
+      return service.openNoteLink(destination);
+    },
     'updates:cancel-download': () => service.cancelDownload()
   };
   for (const [channel, command] of Object.entries(commands)) {
@@ -32,7 +39,7 @@ function registerUpdateIpc({ ipcMain, BrowserWindow, service, guiRoot = path.res
       if (!isTrustedUpdateSender(event, guiRoot) || !BrowserWindow.fromWebContents(event.sender)) {
         throw new Error('Update commands are only available to application pages.');
       }
-      const expectedArgs = channel === 'updates:set-automatic' ? 1 : 0;
+      const expectedArgs = ['updates:set-automatic', 'updates:open-note-link'].includes(channel) ? 1 : 0;
       if (args.length !== expectedArgs) throw new Error('Invalid update command arguments.');
       return command(...args);
     });
