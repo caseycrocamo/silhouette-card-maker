@@ -135,12 +135,32 @@ async function run() {
     await js("document.getElementById('pdfSettingsDialog').open"),
     false,
   );
+  assert.equal(await js("document.getElementById('manualDuplexHelp').hidden"), true);
+  assert.equal(await js("getComputedStyle(document.getElementById('manualDuplexHelp')).display"), "none");
   async function open() {
     await js("document.getElementById('openSettings').click()");
   }
   async function save() {
     await js("document.getElementById('saveSettings').click()");
   }
+  async function exerciseDuplexHelp() {
+    await js("document.getElementById('manualDuplexHelp').click()");
+    assert.equal(await js("document.getElementById('manualDuplexHelpDialog').open"), true);
+    assert.equal(await js("document.activeElement.dataset.duplexReplay !== undefined"), true);
+    assert.equal(await js("document.getElementById('manualDuplexHelpDialog').classList.contains('is-animating')"), true);
+    await js("document.querySelector('[data-duplex-replay]').click()");
+    assert.equal(await js("document.getElementById('manualDuplexHelpDialog').classList.contains('is-animating')"), true);
+    await js("const c=document.querySelectorAll('[data-duplex-close]');c[0].focus();c[0].dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true}))");
+    assert.equal(await js("document.activeElement.textContent"), "Close");
+    await js("document.getElementById('manualDuplexHelpDialog').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
+    assert.equal(await js("document.getElementById('manualDuplexHelpDialog').open"), false);
+    await waitFor(() => js("document.activeElement.id === 'manualDuplexHelp'"), "Help focus was not restored");
+  }
+  await open();
+  await set("only_fronts", false);
+  assert.equal(await js("document.getElementById('manualDuplexHelp').hidden"), true);
+  await js("document.getElementById('cancelSettings').click()");
+  assert.equal(await js("document.getElementById('manualDuplexHelp').hidden"), true);
   await open();
   assert.deepEqual(
     await js(
@@ -239,13 +259,27 @@ async function run() {
       ),
     "Back preview did not load",
   );
-  await set("only_fronts", true);
+  await set("only_fronts", false);
+  assert.equal(await js("document.getElementById('manualDuplexHelp').hidden"), true);
   await set("label", 'Label "quoted" é 一');
   await save();
+  assert.equal(await js("document.getElementById('manualDuplexHelp').hidden"), false);
+  assert.notEqual(await js("getComputedStyle(document.getElementById('manualDuplexHelp')).display"), "none");
   assert.equal(
     await js("document.getElementById('pdfSettingsDialog').open"),
     false,
   );
+  fs.writeFileSync(draft.settings.output_path, Buffer.from("%PDF-test"));
+  ipcMain.removeHandler("preflight-create-pdf");
+  ipcMain.handle("preflight-create-pdf", async () => ({ errors: {}, warnings: [] }));
+  ipcMain.removeHandler("run-create-pdf");
+  ipcMain.handle("run-create-pdf", async () => ({
+    result: {
+      kind: "pdf",
+      destination: draft.settings.output_path,
+      files: [draft.settings.output_path],
+    },
+  }));
   await js("document.getElementById('createPdfBtn').click()");
   await waitFor(
     () => js("location.pathname.endsWith('/Utilities/pdf_viewer.html')"),
@@ -257,6 +291,23 @@ async function run() {
       .subarray(0, 5)
       .equals(Buffer.from("%PDF-")),
   );
+  assert.equal(new URLSearchParams(await js("location.search")).get("duplex"), "1");
+  assert.equal(await js("document.getElementById('manualDuplexHelp').hidden"), false);
+  await exerciseDuplexHelp();
+  const debuggerAttached = win.webContents.debugger;
+  debuggerAttached.attach("1.3");
+  await debuggerAttached.sendCommand("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+  });
+  assert.equal(await js("matchMedia('(prefers-reduced-motion: reduce)').matches"), true);
+  assert.equal(await js("getComputedStyle(document.querySelector('.duplex-stage')).display"), "none");
+  assert.equal(await js("getComputedStyle(document.querySelector('.duplex-stills')).display"), "flex");
+  await debuggerAttached.sendCommand("Emulation.setEmulatedMedia", { features: [] });
+  debuggerAttached.detach();
+  await win.loadFile(path.join(root, "GUI/Utilities/pdf_viewer.html"), {
+    query: { path: draft.settings.output_path },
+  });
+  assert.equal(await js("document.getElementById('manualDuplexHelp').hidden"), true);
   await win.loadFile(path.join(root, "GUI/CreatePDF/create.html"));
   await waitFor(
     () =>
@@ -266,10 +317,43 @@ async function run() {
     "Draft did not restore",
   );
   await open();
+  await set("only_fronts", true);
+  await save();
+  assert.equal(await js("document.getElementById('manualDuplexHelp').hidden"), true);
+  await js("document.getElementById('createPdfBtn').click()");
+  await waitFor(
+    () => js("location.pathname.endsWith('/Utilities/pdf_viewer.html')"),
+    "Front-only PDF did not open",
+  );
+  assert.equal(new URLSearchParams(await js("location.search")).get("duplex"), "0");
+  assert.equal(await js("document.getElementById('manualDuplexHelp').hidden"), true);
+  assert.equal(await js("getComputedStyle(document.getElementById('manualDuplexHelp')).display"), "none");
+  await win.loadFile(path.join(root, "GUI/CreatePDF/create.html"));
+  await waitFor(
+    () => js("Boolean(document.getElementById('setting-ppi')) && !document.getElementById('openSettings').disabled"),
+    "Front-only settings did not restore",
+  );
+  await open();
+  await set("only_fronts", false);
+  await save();
+  assert.equal(await js("document.getElementById('manualDuplexHelp').hidden"), false);
+  await open();
   await set("output_images", true);
+  assert.equal(await js("document.getElementById('manualDuplexHelp').hidden"), false);
   const imageDestination = path.join(directories.output, "new PNG pages é 一");
   await set("output_path", imageDestination);
   await save();
+  assert.equal(await js("document.getElementById('manualDuplexHelp').hidden"), true);
+  fs.mkdirSync(imageDestination, { recursive: true });
+  fs.writeFileSync(path.join(imageDestination, "page1.png"), image);
+  ipcMain.removeHandler("run-create-pdf");
+  ipcMain.handle("run-create-pdf", async () => ({
+    result: {
+      kind: "images",
+      destination: imageDestination,
+      files: ["page1.png"],
+    },
+  }));
   await js("document.getElementById('createPdfBtn').click()");
   await waitFor(
     () =>

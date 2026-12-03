@@ -38,6 +38,10 @@ function setPdfSource() {
         return;
     }
 
+    const duplexHelp = document.getElementById('manualDuplexHelp');
+    const params = new URLSearchParams(window.location.search);
+    if (duplexHelp) duplexHelp.hidden = params.get('duplex') !== '1';
+
     viewerFrame.src = pathToFileURL(resolvePdfPath()).href;
 }
 

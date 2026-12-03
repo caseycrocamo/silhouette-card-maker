@@ -1,0 +1,69 @@
+.manual-duplex-dialog [hidden], #manualDuplexHelp[hidden] { display: none; }
+.manual-duplex-dialog {
+  width: min(720px, calc(100vw - 32px));
+  max-height: min(90vh, 760px);
+  padding: 0;
+  overflow: auto;
+  color: var(--app-content, #1f2937);
+  background: var(--app-surface-light, #f8fafc);
+  border: 2px dashed var(--app-content-light, #64748b);
+  border-radius: 12px;
+  box-shadow: 0 20px 60px #0006;
+}
+.manual-duplex-dialog::backdrop { background: #0f172a99; }
+.manual-duplex-header, .manual-duplex-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+}
+.manual-duplex-header { border-bottom: 1px dashed var(--app-border, #94a3b8); }
+.manual-duplex-header h2 { margin: 0; font-size: 1.25rem; font-weight: 700; }
+.manual-duplex-content { padding: 20px; }
+.manual-duplex-footer { justify-content: flex-end; border-top: 1px dashed var(--app-border, #94a3b8); }
+.manual-duplex-dialog button svg { width: 22px; height: 22px; }
+.duplex-stage { display: grid; place-items: center; min-height: 230px; perspective: 900px; }
+.duplex-scene { position: relative; width: min(100%, 440px); aspect-ratio: 1.72; transform-style: preserve-3d; }
+.duplex-sheet, .duplex-still-sheet {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: #1e293b;
+  background: #fff;
+  border: 2px solid #64748b;
+  border-radius: 8px;
+  box-shadow: 0 5px 12px #0f172a24;
+  backface-visibility: hidden;
+}
+.duplex-sheet--back { transform: rotateX(180deg); background: #f8fafc; }
+.duplex-orientation-mark { position: absolute; top: 12px; left: 14px; padding: 3px 6px; color: #fff; background: #2563eb; border-radius: 3px; font-size: 10px; font-weight: 700; letter-spacing: .08em; }
+.duplex-sheet--back .duplex-orientation-mark { top: auto; bottom: 12px; }
+.duplex-face-label { font-size: 1.4rem; font-weight: 700; }
+.duplex-long-edge { position: absolute; inset: 0 0 auto; height: 9px; background: #f59e0b; box-shadow: 0 2px 0 #b45309; }
+.duplex-sheet--back .duplex-long-edge { top: auto; bottom: 0; }
+.is-animating .duplex-scene { animation: duplex-turn 2.5s ease-in-out forwards; }
+@keyframes duplex-turn {
+  from { transform: rotateX(0); }
+  to { transform: rotateX(180deg); }
+}
+.duplex-stills { display: none; }
+.duplex-screen-reader { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.manual-duplex-instructions { max-width: 65ch; margin: 12px auto 0; line-height: 1.5; }
+.manual-duplex-instructions p { margin: 10px 0; }
+@media (prefers-reduced-motion: reduce) {
+  .duplex-stage { display: none; }
+  .duplex-stills { display: flex; justify-content: center; gap: 18px; flex-wrap: wrap; }
+  .duplex-still { display: grid; gap: 8px; text-align: center; font-size: .9rem; }
+  .duplex-still-sheet { position: relative; width: min(38vw, 260px); aspect-ratio: 1.72; }
+  .duplex-still-sheet--back .duplex-orientation-mark { top: auto; bottom: 12px; }
+  .duplex-still-sheet i { position: absolute; inset: 0 0 auto; height: 7px; background: #f59e0b; }
+  .duplex-still-sheet--back i { top: auto; bottom: 0; }
+}
+@media (max-width: 520px) {
+  .manual-duplex-header, .manual-duplex-content, .manual-duplex-footer { padding: 14px; }
+  .duplex-stage { min-height: 180px; }
+  .manual-duplex-header h2 { font-size: 1.05rem; }
+}
