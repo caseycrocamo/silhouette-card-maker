@@ -110,13 +110,15 @@ async function fetchPrintings(card, options) {
     return (await createPrintingPager(card, options).load(Infinity)).choices;
 }
 
-function closePrintingSelector() {
-    activeSelector?.close();
+function closePrintingSelector(focusTarget) {
+    activeSelector?.close(false, focusTarget);
 }
 
 function openPrintingSelector({ card, onApply, trigger }) {
-    closePrintingSelector();
+    activeSelector?.close(false);
     const doc = trigger?.ownerDocument || document;
+    const view = doc.defaultView;
+    const scrollPosition = { x: view?.scrollX || 0, y: view?.scrollY || 0 };
     const controller = new AbortController();
     const previousFocus = trigger || doc.activeElement;
     let closed = false;
@@ -213,9 +215,7 @@ function openPrintingSelector({ card, onApply, trigger }) {
         try {
             const applied = await onApply(chosen);
             if (applied === false) throw new Error('The printing could not be applied.');
-            close(false);
-            const nextTrigger = previousFocus?.id ? doc.getElementById(previousFocus.id) : previousFocus;
-            if (nextTrigger?.isConnected) nextTrigger.focus();
+            close();
         } catch (error) {
             if (!closed) {
                 applyError.textContent = 'Unable to use this printing. Choose another printing or retry.';
@@ -234,15 +234,25 @@ function openPrintingSelector({ card, onApply, trigger }) {
     dialog.append(header, filters, status, retry, content, footer);
     doc.body.append(dialog);
 
-    function close(restoreFocus = true) {
+    function close(restoreView = true, focusTarget = null) {
         if (closed) return;
+        const focusBeforeClose = doc.activeElement;
         closed = true;
         controller.abort();
         for (const image of dialog.querySelectorAll('img')) cancelCardImageLoad(image);
         if (dialog.open) dialog.close();
         dialog.remove();
         if (activeSelector?.dialog === dialog) activeSelector = null;
-        if (restoreFocus && previousFocus?.isConnected) previousFocus.focus();
+        if (!restoreView) {
+            const target = focusTarget || (focusBeforeClose?.isConnected && !dialog.contains(focusBeforeClose) ? focusBeforeClose : null);
+            if (target?.isConnected && !target.disabled) {
+                target.focus({ preventScroll: true });
+            }
+            return;
+        }
+        const nextTrigger = previousFocus?.id ? doc.getElementById(previousFocus.id) : previousFocus;
+        if (nextTrigger?.isConnected && !nextTrigger.disabled) nextTrigger.focus({ preventScroll: true });
+        view?.scrollTo({ left: scrollPosition.x, top: scrollPosition.y, behavior: 'instant' });
     }
 
     function imageBox(printing, index = 0, { thumbnail = false, root = null } = {}) {
