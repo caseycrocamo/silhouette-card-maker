@@ -5,7 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Silhouette Card Maker - PDF Preview</title>
     <link rel="stylesheet" href="../styles/main.css">
+    <link rel="stylesheet" href="../shared/manual-duplex-help.css">
     <script src="pdf_viewer.js"></script>
+    <script src="../shared/manualDuplexHelp.js"></script>
 </head>
 <body class="min-h-screen bg-surface text-content">
     <!-- Navigation Bar -->
@@ -23,6 +25,9 @@
                     class="paper-button inline-flex items-center gap-2 !px-4 !py-2"
                 >
                     Open in Folder
+                </button>
+                <button id="manualDuplexHelp" type="button" class="paper-button paper-button--icon paper-button--touch-target" aria-label="Manual double-sided printing help" title="Manual double-sided printing help" hidden>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16v10H4z"/><path d="M7 7V4h10v3M8 12h8m-4-3 3 3-3 3"/></svg>
                 </button>
             </div>
         </div>

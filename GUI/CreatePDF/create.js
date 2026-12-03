@@ -357,9 +357,12 @@ function sync() {
   const btn = el("createPdfBtn");
   if (btn)
     btn.textContent = settings.output_images ? "Create images" : "Create PDF";
-  if (!dialog().open)
+  if (!dialog().open) {
     el("settingsSummary").textContent =
       `${settings.specialty || settings.paper_size} · ${settings.card_size} · ${fronts ? "Fronts only" : "Fronts and backs"} · ${settings.ppi} PPI`;
+    const help = el("manualDuplexHelp");
+    if (help) help.hidden = fronts || !!settings.output_images;
+  }
 }
 function syncLayoutChoices() {
   for (const [field, other] of [
@@ -582,7 +585,7 @@ async function create() {
     sessionStorage.setItem("pdfCreationLastResult", JSON.stringify(completed));
     showResult(completed);
     if (data.kind === "pdf")
-      location.href = `../Utilities/pdf_viewer.html?path=${encodeURIComponent(data.destination)}`;
+      location.href = `../Utilities/pdf_viewer.html?path=${encodeURIComponent(data.destination)}&duplex=${settings.only_fronts ? "0" : "1"}`;
   } catch (e) {
     el("validationSummary").textContent =
       `Could not create output: ${e.message || e}`;
