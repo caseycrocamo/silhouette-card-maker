@@ -8,6 +8,7 @@ const semver = require('semver');
 const {
   RELEASES_URL, findLatestCompatibleRelease, requestReleases,
 } = require('./releaseProvider');
+const { normalizeReleaseNotes } = require('./releaseNotes');
 
 const DAY = 24 * 60 * 60 * 1000;
 const FIRST_CHECK_DELAY = 12_000;
@@ -170,10 +171,6 @@ function createUpdateService(options = {}) {
       settled = true; clearTimeoutFn(id); reject(error);
     });
   });
-  const plainNotes = (value) => {
-    if (Array.isArray(value)) return value.map((entry) => typeof entry === 'string' ? entry : entry && entry.note || '').join('\n').slice(0, 20_000);
-    return typeof value === 'string' ? value.slice(0, 20_000) : '';
-  };
   const scheduleNext = () => {
     if (timer) clearTimeoutFn(timer);
     timer = null;
@@ -222,7 +219,7 @@ function createUpdateService(options = {}) {
       }
       return snapshot();
     }
-    publish({ status: 'available', availableVersion: release.version, releaseNotes: plainNotes(release.releaseNotes), lastCheckedAt, notificationVisible: shouldNotify(release.version), canInstall: false, error: checked.error });
+    publish({ status: 'available', availableVersion: release.version, releaseNotes: normalizeReleaseNotes(release.releaseNotes), releaseUrl: release.releaseUrl, lastCheckedAt, notificationVisible: shouldNotify(release.version), canInstall: false, error: checked.error });
     return snapshot();
   };
   async function checkForUpdates({ automatic = false } = {}) {
@@ -257,7 +254,7 @@ function createUpdateService(options = {}) {
             if (generation !== checkGeneration || stopped) return snapshot();
             if (!semver.valid(version)) throw new Error('The update service returned invalid release metadata');
             if (semver.gt(version, currentVersion) && !semver.prerelease(version)) {
-              publish({ status: 'available', availableVersion: version, releaseNotes: plainNotes(info.releaseNotes), lastCheckedAt, notificationVisible: shouldNotify(version), error: checked.error });
+              publish({ status: 'available', availableVersion: version, releaseNotes: normalizeReleaseNotes(info.releaseNotes), releaseUrl: `${RELEASES_URL}/tag/v${encodeURIComponent(version)}`, lastCheckedAt, notificationVisible: shouldNotify(version), error: checked.error });
             } else if (semver.lte(version, currentVersion)) {
               publish({ status: 'up-to-date', availableVersion: null, lastCheckedAt, notificationVisible: false, error: checked.error });
             } else throw new Error('The update service returned a prerelease');
@@ -352,6 +349,13 @@ function createUpdateService(options = {}) {
     await shell.openExternal(RELEASES_URL);
     return true;
   }
+  async function openNoteLink(url) {
+    await ensureReady();
+    if (stopped) throw new Error('Update service is stopped');
+    if (!shell || typeof shell.openExternal !== 'function') return false;
+    await shell.openExternal(url);
+    return true;
+  }
   async function cancelDownload() {
     await ensureReady();
     if (stopped) return false;
@@ -386,7 +390,7 @@ function createUpdateService(options = {}) {
   return Object.assign(emitter, {
     getState: snapshot, start, stop,
     checkForUpdates: () => checkForUpdates({ automatic: false }),
-    setAutomaticChecks, downloadUpdate, installUpdate, dismissUpdate, openReleasePage, cancelDownload,
+    setAutomaticChecks, downloadUpdate, installUpdate, dismissUpdate, openReleasePage, openNoteLink, cancelDownload,
     targetKind: target.kind, architecture: arch,
   });
 }

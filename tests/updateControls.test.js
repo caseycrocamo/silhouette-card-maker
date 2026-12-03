@@ -71,6 +71,7 @@ async function loadSettings(state, customizeControls) {
       if (name === 'electron') return { ipcRenderer: ipc };
       if (name === 'path') return path;
       if (name === '../shared/constants') return { getOutputDir: () => '/managed/output' };
+      if (path.normalize(name).endsWith(path.join('Utilities', 'releaseNotes.js'))) return { renderReleaseNotes(container, payload) { container.renderedNotes = payload; } };
       if (path.normalize(name).endsWith(path.join('shared', 'updateControls.js'))) return updateControls;
       if (path.normalize(name).endsWith(path.join('shared', 'printingPreferences.js'))) return require(name);
       if (path.normalize(name).endsWith(path.join('shared', 'button.js'))) return require(name);
@@ -108,7 +109,7 @@ test('shared update controls keep one state listener, refresh snapshots, and cle
 });
 
 test('Settings renders update state as text and reflects error and disabled controls', async () => {
-  const notes = '<img src=x onerror=alert(1)>\nRelease notes';
+  const notes = { sections: [{ format: 'html', content: '<img src=x onerror=alert(1)>\nRelease notes' }] };
   const state = {
     status: 'error', currentVersion: '1.2.3', automaticChecks: true,
     lastCheckedAt: '2026-02-03T04:05:06.000Z', releaseNotes: notes,
@@ -116,8 +117,7 @@ test('Settings renders update state as text and reflects error and disabled cont
   };
   const { elements } = await loadSettings(state);
   assert.equal(elements.get('updateCurrentVersion').textContent, '1.2.3');
-  assert.equal(elements.get('updateReleaseNotes').textContent, notes);
-  assert.equal(elements.get('updateReleaseNotes').innerHTML, '');
+  assert.equal(elements.get('updateReleaseNotes').renderedNotes.sections[0].content, notes.sections[0].content);
   assert.equal(elements.get('updateError').textContent, state.error);
   assert.equal(elements.get('updateError').hidden, false);
   assert.equal(elements.get('automaticUpdateChecks').checked, true);
@@ -158,6 +158,7 @@ test('navbar and Settings classic scripts load in one renderer lexical scope', (
     require(name) {
       if (name === 'path') return path;
       if (name === '../shared/constants') return { getOutputDir: () => '/managed/output' };
+      if (path.normalize(name).endsWith(path.join('Utilities', 'releaseNotes.js'))) return { renderReleaseNotes() {} };
       if (path.normalize(name).endsWith(path.join('shared', 'updateControls.js'))) return loadUpdateControls(ipc).api;
       if (path.normalize(name).endsWith(path.join('shared', 'printingPreferences.js'))) return require(name);
       if (path.normalize(name).endsWith(path.join('shared', 'button.js'))) return require(name);

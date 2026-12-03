@@ -32,6 +32,7 @@ if (!window[singletonKey]) {
         install: () => ipcRenderer.invoke('updates:install'),
         dismiss: () => ipcRenderer.invoke('updates:dismiss'),
         openRelease: () => ipcRenderer.invoke('updates:open-release'),
+        openNoteLink: url => ipcRenderer.invoke('updates:open-note-link', url),
         cancelDownload: () => ipcRenderer.invoke('updates:cancel-download'),
         dispose() {
             ipcRenderer.removeListener('updates:state', onState);

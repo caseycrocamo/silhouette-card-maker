@@ -29,8 +29,8 @@ function findLatestStableRelease(releases, currentVersion) {
   const { release, version } = candidates[0];
   return {
     version,
-    releaseNotes: typeof release.body === 'string' ? release.body : '',
-    releaseUrl: RELEASES_URL,
+    releaseNotes: { format: 'markdown', content: typeof release.body === 'string' ? release.body : '' },
+    releaseUrl: `${RELEASES_URL}/tag/${encodeURIComponent(release.tag_name)}`,
     publishedAt: release.published_at || null,
     assets: Array.isArray(release.assets) ? release.assets : [],
   };
@@ -59,8 +59,8 @@ function findLatestCompatibleRelease(releases, currentVersion, platform, arch, o
     if (asset) return {
       release: {
         version: item.version,
-        releaseNotes: typeof item.release.body === 'string' ? item.release.body : '',
-        releaseUrl: RELEASES_URL,
+        releaseNotes: { format: 'markdown', content: typeof item.release.body === 'string' ? item.release.body : '' },
+        releaseUrl: `${RELEASES_URL}/tag/${encodeURIComponent(item.release.tag_name)}`,
         publishedAt: item.release.published_at || null,
         assetName: asset.name,
         assets: item.release.assets,

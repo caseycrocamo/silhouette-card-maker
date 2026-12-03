@@ -196,6 +196,34 @@
     max-height: calc(100vh - var(--navbar-height) - 28px);
     max-width: min(36rem, calc(100vw - 32px));
   }
+  .release-notes {
+    overflow-wrap: anywhere;
+  }
+  .release-notes > :first-child {
+    margin-top: 0;
+  }
+  .release-notes > :last-child {
+    margin-bottom: 0;
+  }
+  .release-notes h1, .release-notes h2, .release-notes h3, .release-notes h4, .release-notes h5, .release-notes h6 {
+    color: var(--app-content-dark);
+    font-weight: 600;
+    line-height: 1.3;
+    margin: 0.65em 0 0.35em;
+  }
+  .release-notes h1 { font-size: 1.25em; }
+  .release-notes h2 { font-size: 1.15em; }
+  .release-notes h3, .release-notes h4, .release-notes h5, .release-notes h6 { font-size: 1.05em; }
+  .release-notes p, .release-notes ul, .release-notes ol, .release-notes blockquote, .release-notes pre {
+    margin: 0.4em 0;
+  }
+  .release-notes ul, .release-notes ol { padding-left: 1.5em; }
+  .release-notes ul { list-style: disc; }
+  .release-notes ol { list-style: decimal; }
+  .release-notes li { margin: 0.15em 0; }
+  .release-notes blockquote { border-left: 3px solid var(--app-content-light); padding-left: 0.75em; }
+  .release-notes pre { overflow-x: auto; white-space: pre-wrap; }
+  .release-notes a { color: var(--app-content-dark); text-decoration: underline; }
   .navbar-shell {
     position: fixed;
     inset: 12px 12px auto;
