@@ -4,7 +4,7 @@ const MarkdownIt = require('markdown-it');
 const parse5 = require('parse5');
 
 const MAX_NOTES_LENGTH = 20_000;
-const markdown = new MarkdownIt({ html: false, linkify: false, breaks: true, typographer: false });
+const markdown = new MarkdownIt({ html: true, breaks: true });
 const ALLOWED_TAGS = new Set([
   'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'ul', 'ol', 'li', 'strong', 'em', 'b', 'i',
   'del', 's', 'code', 'pre', 'br', 'blockquote', 'a',
@@ -12,25 +12,23 @@ const ALLOWED_TAGS = new Set([
 const DROP_TAGS = new Set(['script', 'style', 'iframe', 'object', 'embed', 'svg', 'math', 'img', 'video', 'audio', 'canvas', 'template']);
 
 function looksLikeHtml(value) {
-  return /<(?:h[1-6]|p|ul|ol|li|strong|em|b|i|del|s|code|pre|br|blockquote|a)\b/i.test(value);
+  return /^\s*<(?:h[1-6]|div|p|ul|ol|li|strong|em|b|i|del|s|code|pre|br|blockquote|a)\b/i.test(value);
 }
 
 function normalizeReleaseNotes(value) {
-  if (!value) return '';
-  const sourceSections = Array.isArray(value)
-    ? value.map((entry) => ({ version: entry && typeof entry.version === 'string' ? entry.version : '', note: typeof entry === 'string' ? entry : entry && (entry.note || entry.releaseNotes) || '', format: entry && entry.format }))
-    : [{ version: '', note: value && typeof value === 'object' && typeof value.content === 'string' ? value.content : value, format: value && value.format }];
+  const sourceSections = Array.isArray(value) ? value : [value];
   let remaining = MAX_NOTES_LENGTH;
   const sections = [];
   for (const source of sourceSections) {
-    const text = typeof source.note === 'string' ? source.note : '';
-    const version = typeof source.version === 'string' ? source.version.slice(0, 80) : '';
-    const header = version ? `# ${version}\n\n` : '';
-    const available = Math.max(0, remaining - Math.min(header.length, remaining));
-    const content = text.slice(0, available);
-    remaining -= Math.min(header.length, remaining) + content.length;
-    const format = ['html', 'markdown'].includes(source.format) ? source.format : looksLikeHtml(content) ? 'html' : 'markdown';
-    if (header || content) sections.push({ version, format, content });
+    const text = typeof source === 'string' ? source : (source?.content ?? source?.note ?? source?.releaseNotes);
+    const version = typeof source?.version === 'string'
+      ? source.version.slice(0, Math.min(80, Math.max(0, remaining - 4))) : '';
+    const headingLength = version ? version.length + 4 : 0;
+    const content = typeof text === 'string' ? text.slice(0, remaining - headingLength) : '';
+    const format = ['html', 'markdown'].includes(source?.format)
+      ? source.format : (looksLikeHtml(content) ? 'html' : 'markdown');
+    if (version || content) sections.push({ version, format, content });
+    remaining -= headingLength + content.length;
     if (!remaining) break;
   }
   return sections.length ? { sections } : '';
@@ -59,7 +57,7 @@ function appendSafeNodes(parent, nodes, document, baseUrl, depth = 0) {
       continue;
     }
     const element = document.createElement(tag);
-    if (tag === 'a' && ALLOWED_TAGS.has(tag)) {
+    if (tag === 'a') {
       const href = (node.attrs || []).find((attribute) => attribute.name === 'href');
       const destination = href && safeLink(href.value, baseUrl);
       if (!destination) {

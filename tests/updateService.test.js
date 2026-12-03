@@ -81,6 +81,7 @@ test('release notes normalization preserves formats and order within the payload
     sections: [{ version: '', format: 'markdown', content: '# Title\n\nText' }],
   });
   assert.deepEqual(normalizeReleaseNotes('<h2>Title</h2><p>Text</p>').sections[0].format, 'html');
+  assert.equal(normalizeReleaseNotes('Example: `<p>`').sections[0].format, 'markdown');
   assert.deepEqual(normalizeReleaseNotes('Plain text').sections[0].format, 'markdown');
   const versioned = normalizeReleaseNotes([
     { version: '1.3.0', note: '<h2>First</h2>' },
@@ -92,7 +93,8 @@ test('release notes normalization preserves formats and order within the payload
   assert.equal(normalizeReleaseNotes(''), '');
   const oversized = normalizeReleaseNotes('x'.repeat(MAX_NOTES_LENGTH + 100));
   assert.equal(oversized.sections[0].content.length, MAX_NOTES_LENGTH);
-  assert.equal(oversized.sections.reduce((length, section) => length + section.content.length + (section.version ? section.version.length + 4 : 0), 0), MAX_NOTES_LENGTH);
+  const oversizedHistory = normalizeReleaseNotes(['x'.repeat(MAX_NOTES_LENGTH - 5), { version: 'v'.repeat(80), note: 'Text' }]);
+  assert.equal(oversizedHistory.sections.reduce((length, section) => length + section.content.length + (section.version ? section.version.length + 4 : 0), 0), MAX_NOTES_LENGTH);
 });
 
 test('install preparation failure releases the job lock and exposes a safe error', async (t) => {

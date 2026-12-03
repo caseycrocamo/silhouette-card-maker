@@ -22,7 +22,7 @@
 .manual-duplex-header h2 { margin: 0; font-size: 1.25rem; font-weight: 700; }
 .manual-duplex-content { padding: 20px; }
 .manual-duplex-footer { justify-content: flex-end; border-top: 1px dashed var(--app-border, #94a3b8); }
-.manual-duplex-dialog button svg { width: 22px; height: 22px; }
+#manualDuplexHelp svg { width: 22px; height: 22px; }
 .duplex-stage { display: grid; place-items: center; min-height: 230px; perspective: 900px; }
 .duplex-scene { position: relative; width: min(100%, 440px); aspect-ratio: 1.72; transform-style: preserve-3d; }
 .duplex-sheet, .duplex-still-sheet {
@@ -54,7 +54,7 @@
 .manual-duplex-instructions { max-width: 65ch; margin: 12px auto 0; line-height: 1.5; }
 .manual-duplex-instructions p { margin: 10px 0; }
 @media (prefers-reduced-motion: reduce) {
-  .duplex-stage { display: none; }
+  .duplex-stage, .manual-duplex-dialog [data-duplex-replay] { display: none; }
   .duplex-stills { display: flex; justify-content: center; gap: 18px; flex-wrap: wrap; }
   .duplex-still { display: grid; gap: 8px; text-align: center; font-size: .9rem; }
   .duplex-still-sheet { position: relative; width: min(38vw, 260px); aspect-ratio: 1.72; }

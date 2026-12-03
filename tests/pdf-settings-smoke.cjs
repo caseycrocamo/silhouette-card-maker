@@ -152,9 +152,12 @@ async function run() {
     assert.equal(await js("document.getElementById('manualDuplexHelpDialog').classList.contains('is-animating')"), true);
     await js("const c=document.querySelectorAll('[data-duplex-close]');c[0].focus();c[0].dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',shiftKey:true,bubbles:true}))");
     assert.equal(await js("document.activeElement.textContent"), "Close");
-    await js("document.getElementById('manualDuplexHelpDialog').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
-    assert.equal(await js("document.getElementById('manualDuplexHelpDialog').open"), false);
-    await waitFor(() => js("document.activeElement.id === 'manualDuplexHelp'"), "Help focus was not restored");
+    win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+    win.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+    await waitFor(
+      () => js("!document.getElementById('manualDuplexHelpDialog').open && document.activeElement.id === 'manualDuplexHelp'"),
+      "Escape did not close help and restore focus",
+    );
   }
   await open();
   await set("only_fronts", false);
@@ -302,6 +305,7 @@ async function run() {
   assert.equal(await js("matchMedia('(prefers-reduced-motion: reduce)').matches"), true);
   assert.equal(await js("getComputedStyle(document.querySelector('.duplex-stage')).display"), "none");
   assert.equal(await js("getComputedStyle(document.querySelector('.duplex-stills')).display"), "flex");
+  assert.equal(await js("getComputedStyle(document.querySelector('[data-duplex-replay]')).display"), "none");
   await debuggerAttached.sendCommand("Emulation.setEmulatedMedia", { features: [] });
   debuggerAttached.detach();
   await win.loadFile(path.join(root, "GUI/Utilities/pdf_viewer.html"), {

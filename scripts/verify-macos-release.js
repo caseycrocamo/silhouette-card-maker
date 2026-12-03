@@ -34,7 +34,7 @@ function verifySignature(file, teamId, deep = false) {
   run('codesign', ['--verify', ...(deep ? ['--deep', '--strict'] : []), '--verbose=2', file]);
   const details = run('codesign', ['-dv', '--verbose=4', file]);
   if (!details.includes('Authority=Developer ID Application:')) throw new Error(`${file} is not signed with a Developer ID Application certificate`);
-  if (!details.includes(`TeamIdentifier=${teamId}`)) throw new Error(`${file} has an unexpected signing team`);
+  if (!details.split(/\r?\n/).includes(`TeamIdentifier=${teamId}`)) throw new Error(`${file} has an unexpected signing team`);
 }
 
 function verifyApp(app, architecture, teamId, projectRoot) {

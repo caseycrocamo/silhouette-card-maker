@@ -173,12 +173,24 @@ async function run() {
   if (!calls.some(call => call[0] === 'updates:open-note-link' && call[1] === 'https://github.com/caseycrocamo/silhouette-card-maker/releases/tag/v1.2.0')) {
     throw new Error('Release note link did not use validated update IPC.');
   }
-  service.setState({ releaseNotes: { sections: [{ format: 'markdown', content: '# Markdown notes\n\n- First item\n- Second item\n\nUse **bold** and [a safe link](../tag/v1.2.0).' }] } });
+  service.setState({ releaseNotes: { sections: [{ format: 'markdown', content: '# Markdown notes\n\n- First item\n- Second item\n\nUse **bold**, <em>inline HTML</em>, and [a safe link](../tag/v1.2.0). <img src="https://remote.example/markdown">' }] } });
   await wait(50);
-  const markdownSettings = await mainWindow.webContents.executeJavaScript(`({ heading: document.querySelector('#updateReleaseNotes h1')?.textContent, items: [...document.querySelectorAll('#updateReleaseNotes li')].map(item => item.textContent), link: document.querySelector('#updateReleaseNotes a')?.dataset.releaseUrl })`);
-  if (markdownSettings.heading !== 'Markdown notes' || markdownSettings.items.join(',') !== 'First item,Second item' || markdownSettings.link !== 'https://github.com/caseycrocamo/silhouette-card-maker/releases/tag/v1.2.0') {
-    throw new Error(`Markdown release notes were not projected safely: ${JSON.stringify(markdownSettings)}`);
+  for (const selector of ['#updateReleaseNotes', '#sharedUpdateBannerNotes']) {
+    const notes = await mainWindow.webContents.executeJavaScript(`(() => {
+      const container = document.querySelector(${JSON.stringify(selector)});
+      return {
+        heading: container.querySelector('h1')?.textContent,
+        items: [...container.querySelectorAll('li')].map(item => item.textContent),
+        emphasis: container.querySelector('em')?.textContent,
+        link: container.querySelector('a')?.dataset.releaseUrl,
+        image: Boolean(container.querySelector('img'))
+      };
+    })()`);
+    if (notes.heading !== 'Markdown notes' || notes.items.join(',') !== 'First item,Second item' || notes.emphasis !== 'inline HTML' || notes.image || notes.link !== 'https://github.com/caseycrocamo/silhouette-card-maker/releases/tag/v1.2.0') {
+      throw new Error(`Markdown release notes were not projected safely in ${selector}: ${JSON.stringify(notes)}`);
+    }
   }
+  if (noteResourceRequests.length) throw new Error(`Release note content loaded a remote resource: ${noteResourceRequests.join(', ')}`);
   service.setState({ releaseNotes: { sections: [{ format: 'html', content: '<h2>Security &amp; updates</h2><p>Safe <strong>release</strong> notes. <a href="https://github.com/caseycrocamo/silhouette-card-maker/releases/tag/v1.2.0" onclick="alert(1)">release link</a> <a href="javascript:alert(1)">invalid link</a><img src="https://remote.example/pixel" onerror="alert(1)"><p><strong>malformed</p> ending' + Array.from({ length: 180 }, (_, index) => `<p>Smoke release note ${index + 1}: a long release description for viewport layout checks.</p>`).join('') }] } });
   await wait(50);
   await mainWindow.webContents.executeJavaScript(`(() => {

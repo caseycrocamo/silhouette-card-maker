@@ -34,47 +34,28 @@ function initManualDuplexHelp(button) {
     </footer>`;
   document.body.append(dialog);
   const replay = dialog.querySelector("[data-duplex-replay]");
-  let opener = null;
-  const closeAndRestore = () => {
-    const returnFocus = opener;
-    dialog.close();
-    dialog.classList.remove("is-animating");
-    setTimeout(() => returnFocus?.focus(), 0);
-    opener = null;
-  };
   const start = () => {
     dialog.classList.remove("is-animating");
     void dialog.offsetWidth;
     dialog.classList.add("is-animating");
   };
   button.addEventListener("click", () => {
-    opener = button;
     dialog.showModal();
     start();
     replay.focus();
   });
   dialog.querySelectorAll("[data-duplex-close]").forEach((close) =>
-    close.addEventListener("click", closeAndRestore),
+    close.addEventListener("click", () => dialog.close()),
   );
   replay.addEventListener("click", start);
   dialog.addEventListener("close", () => {
+    if (dialog.open) return;
     dialog.classList.remove("is-animating");
-    const returnFocus = opener;
-    opener = null;
-    setTimeout(() => returnFocus?.focus(), 0);
-  });
-  dialog.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    closeAndRestore();
+    button.focus({ preventScroll: true });
   });
   dialog.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      closeAndRestore();
-      return;
-    }
     if (event.key !== "Tab") return;
-    const controls = [...dialog.querySelectorAll("button:not(:disabled), a[href]")];
+    const controls = [...dialog.querySelectorAll("button:not(:disabled)")].filter(control => control.getClientRects().length);
     const first = controls[0];
     const last = controls[controls.length - 1];
     if (event.shiftKey && document.activeElement === first) {
