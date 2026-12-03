@@ -308,10 +308,10 @@
     }
     renderUrlState(controller.state);
   };
-  get("longText").addEventListener("input", () => {
+  get("longText").addEventListener("input", event => {
     urlDeckPending = false;
     get("longText").setCustomValidity("");
-    closePrintingSelector();
+    closePrintingSelector(event.currentTarget);
     if (game.id === "mtg") adapter.clearSource?.();
     controller.dirty(get("longText").value, { retainEntries: game.id === "mtg" && !isUrlFormat() });
   });
@@ -333,7 +333,7 @@
         return;
       }
     }
-    closePrintingSelector(); controller.search(get("longText").value);
+    closePrintingSelector(get("searchBtn")); controller.search(get("longText").value);
   });
   get("exportBtn").addEventListener("click", () => {
     if (!controller.canExport()) return;

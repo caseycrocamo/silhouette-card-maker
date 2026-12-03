@@ -199,7 +199,7 @@ async function run() {
   ipcMain.handle('read-offset-data', () => ({ x_offset: 0, y_offset: 0 }));
   ipcMain.handle('get-default-calibration-pdf', () => '');
   const printing = require('../GUI/CardList/adapters/mtg').createAdapter().normalize(fixtures[0]);
-  const entries = [{ id: 'sol-ring', name: 'Sol Ring', qty: 3, printing }];
+  let entries = [{ id: 'sol-ring', name: 'Sol Ring', qty: 3, printing }];
   let finishFailedSearch;
   ipcMain.handle('card-request', (_event, request) => {
     if (request.input?.value.includes('Invalid card')) {
@@ -250,8 +250,9 @@ async function run() {
   win.webContents.sendInputEvent({type:'keyDown',keyCode:'Space'});
   win.webContents.sendInputEvent({type:'keyUp',keyCode:'Space'});
   await waitFor("Boolean(document.getElementById('printingSelectorDialog')?.open)", 'Drawer reopens');
-  await js("document.getElementById('longText').value='Counterspell';document.getElementById('longText').dispatchEvent(new Event('input'))");
+  await js("document.getElementById('longText').focus();document.getElementById('longText').value='Counterspell';document.getElementById('longText').dispatchEvent(new Event('input'))");
   assert.equal(await js("Boolean(document.getElementById('printingSelectorDialog')?.open)"), false, 'Manual deck edit closes drawer');
+  assert.equal(await js("document.activeElement.id"), 'longText', 'Manual deck edit keeps editor focus after programmatic close');
   const downloadsBeforeReload = new Map(imageRequests);
   await new Promise(resolve=>{win.webContents.once('did-finish-load',resolve);win.reload();});
   await waitFor("Boolean(document.querySelector('#output article img'))",'Saved deck restored after reload');
@@ -285,6 +286,43 @@ async function run() {
   await waitFor("!document.querySelector('#printingSelectorDialog[open]') && document.getElementById('output').textContent.includes('CMM 659')", 'Printing applies after the error');
   assert.equal(await js("document.getElementById('longText').value"), failedDraft, 'Applying preserves the unresolved line');
   assert.equal(await js("document.getElementById('nextCreatePdfBtn').disabled"),true,'Failed search still blocks export');
+
+  // A tall MTG results page keeps the same viewport and trigger position after every user close path.
+  entries = Array.from({length: 36}, (_, i) => ({ ...entries[0], id: `sol-ring-${i}`, qty: 1 }));
+  await js('sessionStorage.clear()');
+  await new Promise(resolve=>{win.webContents.once('did-finish-load',resolve);win.reload();});
+  await js("document.getElementById('longText').value='36x Sol Ring';document.getElementById('longForm').requestSubmit()");
+  await waitFor("document.querySelectorAll('[id^=change-printing-]').length===36", 'Tall MTG results page');
+  async function checkScrollRestore(width, cardIndex, closePath) {
+    win.setSize(width, 900);
+    await new Promise(resolve => setTimeout(resolve, 80));
+    const triggerId = await js(`document.querySelectorAll('[id^=change-printing-]')[${cardIndex}].id`);
+    await js(`(()=>{const trigger=document.getElementById(${JSON.stringify(triggerId)});trigger.scrollIntoView();window.scrollBy(0,-140)})()`);
+    const before = await js(`(()=>{const trigger=document.getElementById(${JSON.stringify(triggerId)});return {x:scrollX,y:scrollY,top:trigger.getBoundingClientRect().top}})()`);
+    assert(before.y > 0, `Scroll fixture is below the top at ${width}px`);
+    await js(`document.getElementById(${JSON.stringify(triggerId)}).click()`);
+    await waitFor("Boolean(document.querySelector('#printingSelectorDialog[open]'))", 'Scroll selector opens');
+    if (closePath === 'cancel') await click('printingCancel');
+    if (closePath === 'close') await click('printingClose');
+    if (closePath === 'escape') {
+      win.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'});
+      win.webContents.sendInputEvent({type:'keyUp',keyCode:'Escape'});
+    }
+    if (closePath === 'apply') {
+      await choose('double');
+      await click('printingApply');
+    }
+    await waitFor("!document.querySelector('#printingSelectorDialog[open]')", `${closePath} closes the scroll selector`);
+    const after = await js(`(()=>{const trigger=document.getElementById(${JSON.stringify(triggerId)});return {x:scrollX,y:scrollY,top:trigger.getBoundingClientRect().top,focus:document.activeElement.id}})()`);
+    assert(Math.abs(after.x - before.x) <= 1 && Math.abs(after.y - before.y) <= 1, `${closePath} restores scroll at ${width}px`);
+    assert(Math.abs(after.top - before.top) <= 1, `${closePath} restores card position at ${width}px`);
+    assert.equal(after.focus, triggerId, `${closePath} restores focus at ${width}px`);
+  }
+  for (const [width, applyIndex] of [[1536, 7], [1024, 8]]) {
+    for (const [index, closePath] of [[24, 'cancel'], [13, 'close'], [30, 'escape'], [applyIndex, 'apply']]) {
+      await checkScrollRestore(width, index, closePath);
+    }
+  }
   process.stdout.write('Printing selector Electron smoke passed\n');
 }
 let finishing = false;
