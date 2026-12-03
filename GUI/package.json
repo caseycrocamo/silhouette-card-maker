@@ -69,8 +69,13 @@
         "dmg",
         "zip"
       ],
-      "identity": null,
-      "hardenedRuntime": false
+      "identity": "Developer ID Application",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": true,
+      "notarize": true
+    },
+    "dmg": {
+      "sign": true
     },
     "win": {
       "target": [

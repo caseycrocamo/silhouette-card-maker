@@ -182,8 +182,9 @@ Changing between fronts only and fronts and backs changes PDF creation. It does 
 The supported release targets are Windows x64 NSIS installer and ZIP, macOS x64
 and arm64 DMG and ZIP, and Linux x64 AppImage and tar.gz. Builds run on the
 matching operating system and architecture because the bundled Python tools are
-native executables. macOS packages are currently unsigned; updates on macOS are
-installed manually from the release page. Windows ZIP and Linux tar.gz builds
+native executables. macOS packages use a Developer ID signature and Apple
+notarization when built by the release workflow; updates on macOS are installed
+manually from the release page. Windows ZIP and Linux tar.gz builds
 also require manual installation. In-app installation is intended for Windows
 NSIS and Linux AppImage packages.
 
@@ -220,6 +221,34 @@ that the Apple Silicon job passes before pushing a release tag. The variable
 applies only to the Apple Silicon release target. Delete it to return to
 GitHub's `macos-15` runner for future runs.
 
+### macOS signing and notarization
+
+Before running a macOS release workflow, add these repository Actions secrets:
+
+- `MACOS_CERTIFICATE_P12_BASE64`: base64-encoded Developer ID Application `.p12`
+  certificate.
+- `MACOS_CERTIFICATE_PASSWORD`: password for the `.p12` file.
+- `APPLE_API_KEY_BASE64`: base64-encoded App Store Connect API `.p8` key.
+- `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`: key ID and issuer UUID for that key.
+- `APPLE_TEAM_ID`: Apple Developer Team ID used by the final verifier.
+
+The workflow imports the certificate and API key into runner temporary files.
+It signs the app with hardened runtime enabled and signs the DMG. electron-builder
+notarizes and staples the app before it creates the ZIP, then submits and staples
+the DMG.
+The native macOS verification step checks the DMG and ZIP, app and worker
+architectures, sealed signatures, the Developer ID team, stapled tickets, the
+Applications shortcut, and Gatekeeper assessment. It runs for Intel and Apple
+silicon builds before either artifact is uploaded. A manual workflow dispatch
+uses the same signing and verification steps and does not publish a release.
+
+Qualify a candidate on a Mac with Gatekeeper enabled before tagging it. Mount
+the DMG in Finder, copy the app to Applications, and open the quarantined copy.
+Test clean installation and replacement of the previous release. Exercise PDF
+creation and card-list import without a local Python runtime, and confirm that
+the existing user data remains available after replacement. Run the same checks
+on Apple silicon and Intel hardware.
+
 If GitHub reports that a hosted runner did not pick up the Apple Silicon job
 and all other build jobs passed, the workflow retries that job once. The retry
 reuses the other builds. Build errors and manual cancellations still require
@@ -233,10 +262,9 @@ those targets, and `--arm64` for Apple silicon. Use the release verifier against
 the resulting `GUI/dist` folder, providing the package version and platform
 list. Never reuse Python binaries built for a different OS or architecture.
 
-Release artifacts are unsigned today, so checksum validation establishes file
-integrity but does not verify publisher identity. Apple Developer ID signing
-and notarization are not configured. Before announcing the first updater-enabled
-release, validate a real version N-to-N+1 installation on Windows NSIS and
+Release checks validate artifact integrity and macOS publisher identity. Before
+announcing the first updater-enabled release, validate a real version N-to-N+1
+installation on Windows NSIS and
 Linux AppImage using an isolated test feed. The CI artifact checks are not a
 substitute for that packaged upgrade test. Also confirm ordinary quit, active
 PDF work, checksum failure, download failure, and data preservation on those
