@@ -9,6 +9,7 @@ const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const yaml = require('../GUI/node_modules/js-yaml');
 const { verifyMetadata, verifyRelease } = require('../scripts/verify-release');
+const { verifyMacRelease } = require('../scripts/verify-macos-release');
 
 function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'release-check-'));
@@ -89,6 +90,27 @@ test('checks required platform formats and architecture-specific macOS artifacts
   const linuxBytes = fs.readFileSync(path.join(directory, linux));
   fs.writeFileSync(path.join(directory, 'latest-linux.yml'), yaml.dump({ version: '1.2.3', files: [{ url: linux, size: linuxBytes.length, sha512: crypto.createHash('sha512').update(linuxBytes).digest('base64') }] }));
   assert.equal(verifyRelease({ directory, version: '1.2.3' }).artifactCount, 9);
+});
+
+test('requires a supported architecture and Apple team for macOS package verification', () => {
+  assert.throws(() => verifyMacRelease({ directory: '.', version: '1.2.3', architecture: 'universal', teamId: 'TEAM' }), /Unsupported macOS architecture/);
+  assert.throws(() => verifyMacRelease({ directory: '.', version: '1.2.3', architecture: 'arm64' }), /APPLE_TEAM_ID/);
+});
+
+test('macOS release builds enable Developer ID signing and required notarization', () => {
+  const config = require('../GUI/package.json').build.mac;
+  assert.equal(config.identity, 'Developer ID Application');
+  assert.equal(config.hardenedRuntime, true);
+  assert.equal(config.gatekeeperAssess, true);
+  assert.equal(config.notarize, true);
+  assert.equal(require('../GUI/package.json').build.dmg.sign, true);
+  const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8');
+  for (const secret of ['MACOS_CERTIFICATE_P12_BASE64', 'MACOS_CERTIFICATE_PASSWORD', 'APPLE_API_KEY_BASE64', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER', 'APPLE_TEAM_ID']) {
+    assert.ok(workflow.includes(`secrets.${secret}`), `workflow must require ${secret}`);
+  }
+  assert.match(workflow, /notarytool submit/);
+  assert.match(workflow, /stapler staple/);
+  assert.match(workflow, /verify-macos-release\.js/);
 });
 
 for (const arch of ['x64', 'x86_64']) test(`accepts the AppImage architecture label ${arch}`, t => {
