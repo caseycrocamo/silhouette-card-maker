@@ -8,6 +8,7 @@ const pending=[],requests=[];
 const artRequests=[];
 const boltFront='https://cards.scryfall.io/small/bolt-front.jpg';
 const boltBack='https://cards.scryfall.io/small/bolt-back.jpg';
+const boltPrint=(side,shifted=false)=>`https://cards.scryfall.io/png/${shifted?'new-':''}bolt-${side}.png`;
 const url='https://archidekt.com/decks/28135484/niko_light_of_hope_blink_and_youll_miss_it';
 const rows=[{id:'one',name:'Bolt',qty:2,setCode:'M11',number:'146'},{id:'two',name:'Island',qty:1,setCode:'M11',number:'234'}];
 const js=code=>win.webContents.executeJavaScript(code).catch(error=>{console.error('Renderer script failed:',code);throw error;});
@@ -48,6 +49,10 @@ async function run(){
   [boltFront,{bytes:fs.readFileSync(path.join(root,'test/images/1_mtg.png')),mimeType:'image/png'}],
   [boltBack,{bytes:fs.readFileSync(path.join(root,'test/images/2_cube.jpg')),mimeType:'image/jpeg'}],
  ]);
+ for(const shifted of [false,true]) {
+  previewBytes.set(boltPrint('front',shifted),previewBytes.get(boltFront));
+  previewBytes.set(boltPrint('back',shifted),previewBytes.get(boltBack));
+ }
  ipcMain.handle('card-image:get',(_event,source)=>{
   artRequests.push(source);
   assert.ok(previewBytes.has(source),`Unexpected art request ${source}`);
@@ -55,8 +60,8 @@ async function run(){
  });
  const printing=(name,shifted=false)=>({id:name,name,setCode:'M11',number:name==='Island'?'234':name==='Plains'?'230':'146',
   faces:name==='Bolt'?[
-   {name:'Bolt front',url:`https://cards.scryfall.io/png/${shifted?'new-':''}bolt-front.png`,previewUrl:boltFront,contentId:'bolt-front'},
-   {name:'Bolt back',url:`https://cards.scryfall.io/png/${shifted?'new-':''}bolt-back.png`,previewUrl:boltBack,contentId:'bolt-back'},
+   {name:'Bolt front',url:boltPrint('front',shifted),previewUrl:boltFront,contentId:'bolt-front'},
+   {name:'Bolt back',url:boltPrint('back',shifted),previewUrl:boltBack,contentId:'bolt-back'},
   ]:[{url:image,contentId:name}],
   rawCard:name==='Bolt'?{id:'Bolt',name:'Bolt',set:'m11',collector_number:'146',layout:'transform'}:undefined});
  ipcMain.handle('card-request',(_e,payload)=>{
@@ -103,8 +108,8 @@ async function run(){
  assert.equal(await js("document.getElementById('searchBtn').textContent"),'Search cards');
  assert.equal(await js("document.getElementById('longText').value"),'2x Bolt (M11) 146\nIsland (M11) 234');
  assert.equal(await js("JSON.parse(sessionStorage.getItem('card-list:v1:mtg:default')).draft"),'1 Counterspell');
- await wait(()=>js("[...document.querySelectorAll('#output img')].every(img=>img.complete && img.naturalWidth>0 && !img.hidden)"),'Images decoded');
- assert.deepEqual(artRequests,[boltFront],'Initial review downloads only the front thumbnail');
+ await wait(()=>js(`document.querySelector('[data-entry-id=one] img')?.dataset.imageSource===${JSON.stringify(boltPrint('front'))} && [...document.querySelectorAll('#output img')].every(img=>img.complete && img.naturalWidth>0 && !img.hidden)`),'Front print image decoded');
+ assert.deepEqual(artRequests,[boltFront,boltPrint('front')],'Initial review loads the front thumbnail and its print image');
  assert.equal(await js(`(() => {
   const row=document.querySelector('[data-entry-id=one]');
   const flip=row.querySelector('.card-image-flip');
@@ -117,9 +122,10 @@ async function run(){
  await js("document.querySelector('[data-entry-id=one] .card-image-flip').click()");
  await wait(()=>js(`(() => {
   const img=document.querySelector('[data-entry-id=one] img');
-  return img.src!==${JSON.stringify(frontSource)} && img.alt==='Bolt back' && !img.hidden;
- })()`),'Back face shown');
- assert.deepEqual(artRequests,[boltFront,boltBack],'Flip downloads the back thumbnail on demand');
+  return img.src!==${JSON.stringify(frontSource)} && img.alt==='Bolt back' && !img.hidden && img.complete &&
+   img.dataset.imageSource===${JSON.stringify(boltPrint('back'))};
+ })()`),'Back print image shown');
+ assert.deepEqual(artRequests,[boltFront,boltPrint('front'),boltBack,boltPrint('back')],'Flip loads the back thumbnail and its print image on demand');
  assert.equal(await js("Boolean(document.querySelector('#printingSelectorDialog[open]'))"),false,'Flip does not open the printing selector');
  await shot('url-converted');
  const beforeEdits=requests.length;

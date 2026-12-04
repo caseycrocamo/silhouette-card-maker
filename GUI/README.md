@@ -182,9 +182,8 @@ Changing between fronts only and fronts and backs changes PDF creation. It does 
 The supported release targets are Windows x64 NSIS installer and ZIP, macOS x64
 and arm64 DMG and ZIP, and Linux x64 AppImage and tar.gz. Builds run on the
 matching operating system and architecture because the bundled Python tools are
-native executables. macOS packages use a Developer ID signature and Apple
-notarization when built by the release workflow; updates on macOS are installed
-manually from the release page. Windows ZIP and Linux tar.gz builds
+native executables. macOS packages contain an ad hoc signed app. Install macOS
+updates manually from the release page. Windows ZIP and Linux tar.gz builds
 also require manual installation. In-app installation is intended for Windows
 NSIS and Linux AppImage packages.
 
@@ -221,26 +220,41 @@ that the Apple Silicon job passes before pushing a release tag. The variable
 applies only to the Apple Silicon release target. Delete it to return to
 GitHub's `macos-15` runner for future runs.
 
-### macOS signing and notarization
+### macOS ad hoc signing
 
-Before running a macOS release workflow, add these repository Actions secrets:
+<!-- cspell:ignore codesign -->
 
-- `MACOS_CERTIFICATE_P12_BASE64`: base64-encoded Developer ID Application `.p12`
-  certificate.
-- `MACOS_CERTIFICATE_PASSWORD`: password for the `.p12` file.
-- `APPLE_API_KEY_BASE64`: base64-encoded App Store Connect API `.p8` key.
-- `APPLE_API_KEY_ID` and `APPLE_API_ISSUER`: key ID and issuer UUID for that key.
-- `APPLE_TEAM_ID`: Apple Developer Team ID used by the final verifier.
+macOS builds sign the app and its bundled code before packaging the DMG and ZIP.
+The signing tool uses `-` as its identity. It requires only the macOS signing
+tools and the GUI dependencies. The workflow verifies the app signatures,
+bundle resources, worker architectures, and Applications shortcut before
+uploading either package. The same checks run for Intel and Apple silicon.
 
-The workflow imports the certificate and API key into runner temporary files.
-It signs the app with hardened runtime enabled and signs the DMG. electron-builder
-notarizes and staples the app before it creates the ZIP, then submits and staples
-the DMG.
-The native macOS verification step checks the DMG and ZIP, app and worker
-architectures, sealed signatures, the Developer ID team, stapled tickets, the
-Applications shortcut, and Gatekeeper assessment. It runs for Intel and Apple
-silicon builds before either artifact is uploaded. A manual workflow dispatch
-uses the same signing and verification steps and does not publish a release.
+To sign a local build, install the GUI dependencies, build the CSS, and build
+and stage the native entrypoints as described above. Run the packaging command
+from `GUI`.
+
+```sh
+npx electron-builder --mac --arm64 --publish never
+```
+
+Use `--x64` on an Intel Mac. The build generates the ad hoc signature and creates
+the DMG and ZIP in `GUI/dist`.
+
+To generate a signature for an existing unpacked app, run these commands from
+the repository root. Use a writable copy of the app, such as the one in
+`GUI/dist/mac-arm64`.
+
+```sh
+node GUI/signMac.js "GUI/dist/mac-arm64/Silhouette Card Maker.app"
+codesign --verify --deep --strict --verbose=2 "GUI/dist/mac-arm64/Silhouette Card Maker.app"
+```
+
+The signer uses the free ad hoc identity and needs no Apple account, certificate,
+or Actions secrets. On first launch, macOS can show a warning for the downloaded
+app. If you trust the download, try opening the copy in Applications, then use
+**Open Anyway** under **System Settings → Privacy & Security** if prompted.
+[Apple’s installation instructions](https://support.apple.com/en-us/102445)
 
 Qualify a candidate on a Mac with Gatekeeper enabled before tagging it. Mount
 the DMG in Finder, copy the app to Applications, and open the quarantined copy.
@@ -262,7 +276,7 @@ those targets, and `--arm64` for Apple silicon. Use the release verifier against
 the resulting `GUI/dist` folder, providing the package version and platform
 list. Never reuse Python binaries built for a different OS or architecture.
 
-Release checks validate artifact integrity and macOS publisher identity. Before
+Release checks validate artifact integrity and macOS bundle signatures. Before
 announcing the first updater-enabled release, validate a real version N-to-N+1
 installation on Windows NSIS and
 Linux AppImage using an isolated test feed. The CI artifact checks are not a

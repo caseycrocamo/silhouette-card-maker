@@ -19,6 +19,7 @@
     "test:release": "node --test ../tests/release.test.js"
   },
   "devDependencies": {
+    "@electron/osx-sign": "1.0.5",
     "@tailwindcss/forms": "^0.5.10",
     "autoprefixer": "^10.4.16",
     "electron": "^27.0.0",
@@ -31,10 +32,12 @@
   },
   "build": {
     "beforePack": "./verifyBinaries.js",
+    "afterPack": "./signMac.js",
     "appId": "com.silhouette.cardmaker",
     "productName": "Silhouette Card Maker",
     "files": [
       "**/*",
+        "!dist/**",
       "!node_modules/.cache/**"
     ],
     "extraResources": [
@@ -69,13 +72,8 @@
         "dmg",
         "zip"
       ],
-      "identity": "Developer ID Application",
-      "hardenedRuntime": true,
-      "gatekeeperAssess": true,
-      "notarize": true
-    },
-    "dmg": {
-      "sign": true
+      "identity": null,
+      "notarize": false
     },
     "win": {
       "target": [

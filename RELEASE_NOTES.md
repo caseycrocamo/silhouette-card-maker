@@ -11,7 +11,7 @@ December 4, 2026
 
 ## Downloads and updates
 
-- Sign and notarize macOS downloads for Apple silicon and Intel.
+- Package ad hoc signed apps for Apple silicon and Intel. macOS can ask for manual approval on first launch.
 - Show formatted release notes in Settings and the update prompt.
 
 # Silhouette Card Maker 1.6.0

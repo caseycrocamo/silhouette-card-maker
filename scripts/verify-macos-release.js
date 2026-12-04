@@ -30,17 +30,15 @@ function assertArchitecture(binary, architecture) {
   if (!output.includes(expected)) throw new Error(`${binary} is missing ${expected}; found ${output.join(', ')}`);
 }
 
-function verifySignature(file, teamId, deep = false) {
+function verifySignature(file, deep = false) {
   run('codesign', ['--verify', ...(deep ? ['--deep', '--strict'] : []), '--verbose=2', file]);
   const details = run('codesign', ['-dv', '--verbose=4', file]);
-  if (!details.includes('Authority=Developer ID Application:')) throw new Error(`${file} is not signed with a Developer ID Application certificate`);
-  if (!details.split(/\r?\n/).includes(`TeamIdentifier=${teamId}`)) throw new Error(`${file} has an unexpected signing team`);
+  if (!details.split(/\r?\n/).includes('Signature=adhoc')) throw new Error(`${file} is missing an ad hoc signature`);
 }
 
-function verifyApp(app, architecture, teamId, projectRoot) {
-  verifySignature(app, teamId, true);
-  run('spctl', ['--assess', '--type', 'execute', '--verbose=4', app]);
-  run('xcrun', ['stapler', 'validate', app]);
+function verifyApp(app, architecture, projectRoot) {
+  requireFile(path.join(app, 'Contents', '_CodeSignature', 'CodeResources'));
+  verifySignature(app, true);
 
   const executable = path.join(app, 'Contents', 'MacOS', 'Silhouette Card Maker');
   if (!fs.existsSync(executable)) throw new Error(`Missing application executable: ${executable}`);
@@ -51,22 +49,19 @@ function verifyApp(app, architecture, teamId, projectRoot) {
   for (const worker of expectedWorkers) {
     const binary = path.join(binDirectory, worker);
     requireFile(binary);
-    verifySignature(binary, teamId);
+    verifySignature(binary);
     assertArchitecture(binary, architecture);
   }
 }
 
-function verifyMacRelease({ directory, version, architecture, teamId, projectRoot = path.resolve(__dirname, '..') }) {
+function verifyMacRelease({ directory, version, architecture, projectRoot = path.resolve(__dirname, '..') }) {
   if (!['x64', 'arm64'].includes(architecture)) throw new Error(`Unsupported macOS architecture: ${architecture}`);
-  if (!teamId) throw new Error('APPLE_TEAM_ID is required for macOS release verification');
   const stem = `Silhouette-Card-Maker-${version}-mac-${architecture}`;
   const dmg = path.join(directory, `${stem}.dmg`);
   const zip = path.join(directory, `${stem}.zip`);
   requireFile(dmg);
   requireFile(zip);
   run('hdiutil', ['verify', dmg]);
-  verifySignature(dmg, teamId);
-  run('xcrun', ['stapler', 'validate', dmg]);
 
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'scm-macos-release-'));
   const mount = path.join(temp, 'mount');
@@ -79,10 +74,10 @@ function verifyMacRelease({ directory, version, architecture, teamId, projectRoo
     if (!fs.lstatSync(shortcut).isSymbolicLink() || fs.readlinkSync(shortcut) !== '/Applications') {
       throw new Error('DMG must contain an Applications shortcut to /Applications');
     }
-    verifyApp(appAt(mount), architecture, teamId, projectRoot);
+    verifyApp(appAt(mount), architecture, projectRoot);
     run('hdiutil', ['detach', mount]);
     run('ditto', ['-x', '-k', zip, extracted]);
-    verifyApp(appAt(extracted), architecture, teamId, projectRoot);
+    verifyApp(appAt(extracted), architecture, projectRoot);
   } finally {
     try { run('hdiutil', ['detach', mount]); } catch {}
     fs.rmSync(temp, { recursive: true, force: true });
@@ -96,7 +91,6 @@ if (require.main === module) {
     if (!directory || !version || !architecture) throw new Error('Usage: node scripts/verify-macos-release.js <directory> <version> <x64|arm64>');
     console.log(JSON.stringify(verifyMacRelease({
       directory: path.resolve(directory), version, architecture,
-      teamId: process.env.APPLE_TEAM_ID,
     })));
   } catch (error) {
     console.error(`macOS release verification failed: ${error.message}`);

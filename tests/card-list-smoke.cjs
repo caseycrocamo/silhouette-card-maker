@@ -78,7 +78,7 @@ async function run(){
  assert.equal(downloads.get(backUrl),1,'Next downloads the uncached back once');
 
  await win.loadFile(path.join(root,'GUI/Home/home.html'));
- assert.equal(await js("document.querySelectorAll('#gamePicker button').length"),22);
+ await wait(()=>js("document.querySelectorAll('#gamePicker button').length===22"));
  assert.equal(await js("document.querySelector('#gamePicker [data-game=pokemon]').textContent"),'Pokémon');
  assert.equal(await js("document.querySelector('#gamePicker [data-game=mtg]').textContent"),'Magic: The Gathering');
  await win.setSize(680,900); // Electron minimum; renderer widths also tested below.

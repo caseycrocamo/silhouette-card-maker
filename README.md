@@ -25,6 +25,7 @@ Proxies should be easily identifiable as proxies. You may not use this repo to c
 * [documentation](https://alan-cha.github.io/silhouette-card-maker)
 * [tutorial](https://alan-cha.github.io/silhouette-card-maker/tutorial/)
 * [supply list](https://alan-cha.github.io/silhouette-card-maker/tutorial/supplies/)
+* [Desktop app and macOS installation](GUI/README.md#macos-ad-hoc-signing)
 * [create_pdf.py](#create_pdfpy), a script for laying out your cards in a PDF
 * [offset_pdf.py](#offset_pdfpy), a script for adding an offset to your PDF
 * [clean_up.py](#clean_uppy), a script for clearing your card image directories

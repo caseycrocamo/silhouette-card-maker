@@ -92,24 +92,23 @@ test('checks required platform formats and architecture-specific macOS artifacts
   assert.equal(verifyRelease({ directory, version: '1.2.3' }).artifactCount, 9);
 });
 
-test('requires a supported architecture and Apple team for macOS package verification', () => {
-  assert.throws(() => verifyMacRelease({ directory: '.', version: '1.2.3', architecture: 'universal', teamId: 'TEAM' }), /Unsupported macOS architecture/);
-  assert.throws(() => verifyMacRelease({ directory: '.', version: '1.2.3', architecture: 'arm64' }), /APPLE_TEAM_ID/);
+test('requires the expected macOS artifacts for a supported architecture', t => {
+  const { directory } = fixture(t);
+  assert.throws(() => verifyMacRelease({ directory, version: '1.2.3', architecture: 'universal' }), /Unsupported macOS architecture/);
+  assert.throws(() => verifyMacRelease({ directory, version: '1.2.3', architecture: 'arm64' }), /mac-arm64\.dmg/);
+  fs.writeFileSync(path.join(directory, 'Silhouette-Card-Maker-1.2.3-mac-arm64.dmg'), 'fixture');
+  assert.throws(() => verifyMacRelease({ directory, version: '1.2.3', architecture: 'arm64' }), /mac-arm64\.zip/);
 });
 
-test('macOS release builds enable Developer ID signing and required notarization', () => {
-  const config = require('../GUI/package.json').build.mac;
-  assert.equal(config.identity, 'Developer ID Application');
-  assert.equal(config.hardenedRuntime, true);
-  assert.equal(config.gatekeeperAssess, true);
-  assert.equal(config.notarize, true);
-  assert.equal(require('../GUI/package.json').build.dmg.sign, true);
+test('macOS release builds sign the app ad hoc without Apple credentials', async () => {
+  const { build } = require('../GUI/package.json');
+  assert.equal(build.afterPack, './signMac.js');
+  assert.equal(build.mac.identity, null);
+  assert.equal(build.mac.notarize, false);
+  assert.notEqual(build.dmg?.sign, true);
+  await require('../GUI/signMac')({ electronPlatformName: 'linux' });
   const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/release.yml'), 'utf8');
-  for (const secret of ['MACOS_CERTIFICATE_P12_BASE64', 'MACOS_CERTIFICATE_PASSWORD', 'APPLE_API_KEY_BASE64', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER', 'APPLE_TEAM_ID']) {
-    assert.ok(workflow.includes(`secrets.${secret}`), `workflow must require ${secret}`);
-  }
-  assert.match(workflow, /notarytool submit/);
-  assert.match(workflow, /stapler staple/);
+  assert.doesNotMatch(workflow, /secrets\.(?:MACOS_CERTIFICATE_|APPLE_API_|APPLE_TEAM_ID)|notarytool|stapler/);
   assert.match(workflow, /verify-macos-release\.js/);
 });
 
