@@ -10,4 +10,4 @@ Checks passed:
 - `node GUI/node_modules/electron/cli.js tests/update-ui-smoke.cjs` — passed.
 - `npm run build:css` — passed.
 
-The integrated development window will be started by the team lead after merging this worktree.
+The integration report records the development window check.
