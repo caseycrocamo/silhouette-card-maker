@@ -74,6 +74,24 @@ test("the byte budget evicts least recently used images and preserves in-flight 
   assert.deepEqual(requested, [pendingUrl, url, second, third, second]);
 });
 
+test("export can hold a preview request across eviction without fetching on a cache miss", async () => {
+  const requested = [];
+  const cache = createImageCache(async source => {
+    requested.push(source);
+    return image();
+  }, { maxBytes: 3 });
+  assert.equal(cache.peek(url), undefined);
+  const preview = cache.get(url);
+  const saved = cache.peek(url + "#preview");
+  assert.equal(saved, preview);
+  await saved;
+  const uncached = "https://cards.scryfall.io/uncached.png";
+  await cache.get(uncached);
+  assert.equal(cache.peek(url), undefined);
+  assert.equal(await saved, await preview);
+  assert.deepEqual(requested, [url, uncached]);
+});
+
 test("clearing aborts downloads and late responses cannot refill the cache", async () => {
   let complete, signal;
   const cache = createImageCache(async (_url, options) => {

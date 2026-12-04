@@ -146,6 +146,14 @@ async function run() {
   async function exerciseDuplexHelp() {
     await js("document.getElementById('manualDuplexHelp').click()");
     assert.equal(await js("document.getElementById('manualDuplexHelpDialog').open"), true);
+    assert.equal(await js(`(() => {
+      const sheet = document.querySelector('.duplex-scene');
+      return sheet.offsetHeight > sheet.offsetWidth &&
+        sheet.getAnimations()[0].effect.getKeyframes().at(-1).transform === 'rotateY(180deg)';
+    })()`), true, "The portrait sheet turns over a vertical edge");
+    assert.deepEqual(await js(`['front','back'].map(side => [...document.querySelectorAll('.duplex-scene .duplex-sheet--' + side + ' .duplex-card')].map(card => Number(card.dataset.card)))`), [
+      [1, 2, 3, 4, 5, 6], [2, 1, 4, 3, 6, 5],
+    ], "The card columns swap sides after the turn");
     assert.equal(await js("document.activeElement.dataset.duplexReplay !== undefined"), true);
     assert.equal(await js("document.getElementById('manualDuplexHelpDialog').classList.contains('is-animating')"), true);
     await js("document.querySelector('[data-duplex-replay]').click()");
@@ -305,6 +313,7 @@ async function run() {
   assert.equal(await js("matchMedia('(prefers-reduced-motion: reduce)').matches"), true);
   assert.equal(await js("getComputedStyle(document.querySelector('.duplex-stage')).display"), "none");
   assert.equal(await js("getComputedStyle(document.querySelector('.duplex-stills')).display"), "flex");
+  assert.equal(await js("document.querySelectorAll('.duplex-stills .duplex-card').length"), 12);
   assert.equal(await js("getComputedStyle(document.querySelector('[data-duplex-replay]')).display"), "none");
   await debuggerAttached.sendCommand("Emulation.setEmulatedMedia", { features: [] });
   debuggerAttached.detach();

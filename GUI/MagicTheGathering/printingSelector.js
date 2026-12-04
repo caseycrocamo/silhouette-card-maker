@@ -1,7 +1,7 @@
 "use strict";
 
 const { createButton } = require('../shared/button');
-const { cancelCardImageLoad, setCardImage, setCardPreviewImage } = require('../shared/cardImages');
+const { cancelCardImageLoad, setCardPreviewImage } = require('../shared/cardImages');
 const { createLoadingIndicator } = require('../shared/loadingIndicator');
 const { readPageSize } = require('../shared/printingPreferences');
 
@@ -28,7 +28,7 @@ function getPrintingImageSources(card) {
         const url = [uris?.normal, uris?.large, uris?.png, uris?.small].map(safeImageUrl).find(Boolean);
         if (!url) return null;
         const previewUrl = safeImageUrl(uris?.small);
-        return { name, url, previewUrl };
+        return { name, url, previewUrl, printUrl: safeImageUrl(uris?.png) };
     };
     const front = image(card.image_uris, card.name);
     if (front) return [front];
@@ -263,6 +263,10 @@ function openPrintingSelector({ card, onApply, trigger }) {
         box.append(state);
         if (!source) return box;
         const image = make('img');
+        const displayFace = !thumbnail && face.printUrl
+            ? { url: face.printUrl, previewUrl: face.previewUrl || face.url }
+            : face;
+        const loadImage = () => setCardPreviewImage(image, displayFace, { root, upgrade: !thumbnail, eager: !thumbnail });
         image.addEventListener('imageloadstart', () => {
             image.hidden = true;
             state.hidden = false;
@@ -280,13 +284,11 @@ function openPrintingSelector({ card, onApply, trigger }) {
                 event.preventDefault();
                 event.stopPropagation();
                 state.textContent = 'Loading image…';
-                if (thumbnail) setCardPreviewImage(image, face, { root });
-                else setCardImage(image, source);
+                loadImage();
             } }));
         });
         box.prepend(image);
-        if (thumbnail) setCardPreviewImage(image, face, { root });
-        else setCardImage(image, source);
+        loadImage();
         return box;
     }
 

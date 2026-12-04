@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain, dialog } = require("electron");
+const { Buffer } = require("node:buffer");
 const fs = require("fs");
 const path = require("path");
 const {
@@ -760,6 +761,7 @@ ipcMain.handle("upload-double-sided-images", async (event, directory) => {
 
 // Card lookup stays in its own worker; PDF jobs keep their existing queue.
 const cardCacheRoot = path.join(getDataDir(), 'card-cache');
+const pngSignature = Buffer.from('89504e470d0a1a0a', 'hex');
 ipcMain.handle('card-request', async (event, payload) => jobActivity.run(async () => {
   if (!require('./updateIpc').isTrustedUpdateSender(event, path.resolve(__dirname, '..'))) throw new Error('Card commands are only available to application pages.');
   if (!payload || !['parse', 'resolve', 'release', 'capabilities', 'import'].includes(payload.op)) throw new Error('Invalid card operation.');
@@ -772,8 +774,27 @@ ipcMain.handle('card-request', async (event, payload) => jobActivity.run(async (
 ipcMain.handle('card-export', async (event, { plan } = {}) => jobActivity.run(async () => {
   if (!require('./updateIpc').isTrustedUpdateSender(event, path.resolve(__dirname, '..'))) throw new Error('Card commands are only available to application pages.');
   if (!Array.isArray(plan) || !plan.length || plan.length > 10000) throw new Error('Invalid image plan.');
+  let mode = 'add';
+  const existing = [...await imageFiles(getFrontDir()), ...await imageFiles(getDoubleSidedDir())];
+  if (existing.length) {
+    const answer = await dialog.showMessageBox({ type: 'question', message: `${existing.length} card images already exist.`, detail: 'Replace the images or add these cards. Other files and common backs are kept.', buttons: ['Cancel', 'Replace', 'Add'], defaultId: 0, cancelId: 0 });
+    if (answer.response === 0) return { canceled: true };
+    mode = answer.response === 1 ? 'replace' : 'add';
+  }
+
   const { fileURLToPath } = require('url');
   const { nativeImage } = require('electron');
+  const { getCachedCardImage, getCardImage } = require('./cardImageCache');
+  const cached = new Map();
+  // Hold the existing downloads before any export cache misses can evict them.
+  for (const { front, back } of plan) {
+    for (const face of [front, back]) {
+      const url = typeof face === 'string' ? face : face?.url;
+      if (typeof url === 'string' && !url.startsWith('file:') && !cached.has(url)) {
+        cached.set(url, getCachedCardImage(url));
+      }
+    }
+  }
   const loadImage = async image => {
     const url = typeof image === 'string' ? image : image.url;
     let bytes;
@@ -785,20 +806,13 @@ ipcMain.handle('card-export', async (event, { plan } = {}) => jobActivity.run(as
       if (path.dirname(real) !== await fs.promises.realpath(cardCacheRoot)) throw new Error('Invalid cached image path.');
       bytes = await fs.promises.readFile(real);
     } else {
-      const target = new URL(url);
-      if (target.protocol !== 'https:' || !['cards.scryfall.io', 'api.scryfall.com'].includes(target.hostname)) throw new Error('Invalid card image URL.');
-      bytes = (await require('./cardImageCache').getCardImage(url)).bytes;
+      const saved = cached.get(url);
+      cached.delete(url);
+      bytes = (await (saved || getCardImage(url))).bytes;
     }
     const decoded = nativeImage.createFromBuffer(bytes);
     if (decoded.isEmpty()) throw new Error('Card image could not be decoded.');
-    return decoded.toPNG();
+    return bytes.subarray(0, pngSignature.length).equals(pngSignature) ? bytes : decoded.toPNG();
   };
-  let mode = 'add';
-  const existing = [...await imageFiles(getFrontDir()), ...await imageFiles(getDoubleSidedDir())];
-  if (existing.length) {
-    const answer = await dialog.showMessageBox({ type: 'question', message: `${existing.length} card images already exist.`, detail: 'Replace the images or add these cards. Other files and common backs are kept.', buttons: ['Cancel', 'Replace', 'Add'], defaultId: 0, cancelId: 0 });
-    if (answer.response === 0) return { canceled: true };
-    mode = answer.response === 1 ? 'replace' : 'add';
-  }
   return require('../shared/cardList/imageExport').exportImages({ plan, mode, frontDir: getFrontDir(), doubleSidedDir: getDoubleSidedDir(), loadImage });
 }));

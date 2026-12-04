@@ -14,16 +14,30 @@ const imageHost = 'https://cards.scryfall.io/';
 const imageRequests = new Map();
 let holdImages = false;
 const imageReplies = [];
+const delayedImages = new Map();
 function releaseImages() {
   holdImages = false;
   for (const reply of imageReplies.splice(0)) reply();
+}
+async function waitForImageReply(source) {
+  for (let tries = 0; tries < 100 && !delayedImages.get(source); tries++) {
+    await new Promise(resolve => setTimeout(resolve, 30));
+  }
+  const reply = delayedImages.get(source);
+  assert.equal(typeof reply, 'function', `Print image request is pending for ${source}`);
+  return reply;
+}
+async function releaseImage(source) {
+  const reply = await waitForImageReply(source);
+  delayedImages.delete(source);
+  reply();
 }
 function card(id, set, number, date, extra = {}) {
   return { id, oracle_id: 'sol-ring', name: 'Sol Ring', set, set_name: set === 'cmm' ? 'Commander Masters' : 'Commander 2021', collector_number: number, released_at: date, image_uris: { normal: imageHost + id + '.png', png: imageHost + id + '.png' }, prints_search_uri: 'https://api.scryfall.com/cards/search?page=1', ...extra };
 }
 const fixtures = [
   card('current', 'c21', '263', '2021-04-23', { image_uris: { normal: imageHost + 'current.png', png: imageHost + 'current.png', small: imageHost + 'current-small.png' } }),
-  card('regular', 'cmm', '396', '2023-08-04', { image_uris: { normal: imageHost + 'regular.png', png: imageHost + 'regular.png', small: imageHost + 'regular-small.png' } }),
+  card('regular', 'cmm', '396', '2023-08-04', { image_uris: { normal: imageHost + 'regular-normal.png', png: imageHost + 'regular.png', small: imageHost + 'regular-small.png' } }),
   card('borderless', 'cmm', '659', '2023-08-04', { border_color: 'borderless' }),
   card('double', 'isd', '1', '2011-09-30', { name: 'Delver of Secrets // Insectile Aberration', layout: 'transform', image_uris: undefined, card_faces: [{ name: 'Delver of Secrets', image_uris: { normal: imageHost + 'front.png', png: imageHost + 'front.png' } }, { name: 'Insectile Aberration', image_uris: { normal: imageHost + 'back.png', png: imageHost + 'back.png' } }] }),
 ];
@@ -55,10 +69,12 @@ async function run() {
     if (!request.url.startsWith(imageHost)) return callback({ error: -2 });
     imageRequests.set(request.url, (imageRequests.get(request.url) || 0) + 1);
     const id = new URL(request.url).pathname;
+    const small = id.endsWith('-small.png');
     const color = id.includes('borderless') ? '#8b5cbe' : id.includes('back') ? '#3d8066' : '#5b7196';
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="502"><defs><radialGradient id="g"><stop stop-color="#bca466"/><stop offset="1" stop-color="${color}"/></radialGradient></defs><rect width="360" height="502" rx="16" fill="#171a21"/><rect x="12" y="12" width="336" height="478" rx="10" fill="#9e9c91"/><rect x="22" y="25" width="316" height="40" rx="6" fill="#d3d0c2"/><text x="34" y="53" font-size="24" font-family="serif">Sol Ring</text><rect x="22" y="77" width="316" height="265" fill="url(#g)"/><ellipse cx="180" cy="209" rx="78" ry="48" transform="rotate(-30 180 209)" fill="none" stroke="#e9c57c" stroke-width="22"/><rect x="22" y="354" width="316" height="120" fill="#d3d0c2"/><text x="35" y="384" font-size="20" font-family="serif">Artifact</text><text x="35" y="428" font-size="18" font-family="serif">Add two colorless mana.</text></svg>`;
-    const reply = () => callback({ mimeType: 'image/svg+xml', headers: {'Content-Disposition':'inline; filename=Sol Ring ★.png'}, data: Buffer.from(svg) });
-    if (holdImages) imageReplies.push(reply);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 502" width="${small ? 160 : 745}" height="${small ? 223 : 1040}"><defs><radialGradient id="g"><stop stop-color="#bca466"/><stop offset="1" stop-color="${color}"/></radialGradient></defs><rect width="360" height="502" rx="16" fill="#171a21"/><rect x="12" y="12" width="336" height="478" rx="10" fill="#9e9c91"/><rect x="22" y="25" width="316" height="40" rx="6" fill="#d3d0c2"/><text x="34" y="53" font-size="24" font-family="serif">Sol Ring</text><rect x="22" y="77" width="316" height="265" fill="url(#g)"/><ellipse cx="180" cy="209" rx="78" ry="48" transform="rotate(-30 180 209)" fill="none" stroke="#e9c57c" stroke-width="22"/><rect x="22" y="354" width="316" height="120" fill="#d3d0c2"/><text x="35" y="384" font-size="20" font-family="serif">Artifact</text><text x="35" y="428" font-size="18" font-family="serif">Add two colorless mana.</text></svg>`;
+    const reply = () => callback({ mimeType: 'image/svg+xml', headers: {'Content-Disposition':'inline; filename=Sol Ring ★.png'}, data: Buffer.from(id.endsWith('/invalid-print.png') ? 'invalid image' : svg) });
+    if (delayedImages.has(request.url)) delayedImages.set(request.url, reply);
+    else if (holdImages) imageReplies.push(reply);
     else reply();
   });
   const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="${path.join(root, 'GUI/styles/main.css')}"><link rel="stylesheet" href="${path.join(root, 'GUI/MagicTheGathering/printingSelector.css')}"></head><body class="bg-surface text-content"><main style="padding:30px;max-width:40%"><h1 style="font-size:28px;margin-bottom:20px">PrintLister</h1><h2 style="font-size:22px">Your cards</h2><p style="margin:12px 0">Choose a printing for each card.</p><img src="${imageHost}current.png" alt="Current card" style="width:200px"><p>Sol Ring · C21 #263</p><button id="trigger" class="paper-button" style="margin-top:16px">Change printing</button></main></body></html>`;
@@ -70,7 +86,7 @@ async function run() {
   holdImages = true;
   await open();
   await waitFor("document.querySelectorAll('.printing-option').length===4", 'All pages and same-set printings load');
-  assert(await js("document.querySelector('#printingPreview img').dataset.imageSource.endsWith('current.png')"), 'Current printing preview uses its normal image');
+  assert(await js("document.querySelector('#printingPreview img').dataset.imageSource.endsWith('current-small.png')"), 'Current printing preview starts with the small image');
   assert(await js("Array.from(document.querySelectorAll('.printing-option img')).some(image => image.dataset.imageSource.endsWith('regular-small.png'))"), 'Alternative rows use the small thumbnail URL');
   assert(await js("Boolean(document.querySelector('#printingPreview .loading-spinner') && document.querySelector('.printing-option .loading-spinner'))"), 'Printing previews show spinners while images are pending');
   assert.equal(await js("getComputedStyle(document.querySelector('#printingPreview .loading-spinner')).animationName"),'image-loading-spin');
@@ -79,9 +95,13 @@ async function run() {
   assert.equal(await js("requests.length"), 2);
   assert(imageRequests.get(imageHost + 'current.png') >= 1, 'Current printing preview loads its normal source');
   assert.equal(imageRequests.get(imageHost + 'regular-small.png'), 1, 'Visible alternative uses its small source');
+  assert.equal(imageRequests.has(imageHost + 'regular.png'), false, 'Unselected thumbnails do not download print images');
   assert.equal(await js("document.querySelectorAll('.printing-option img').length"), 4);
   assert(await js("Array.from(document.querySelectorAll('.printing-option img')).every(img=>getComputedStyle(img).display!=='none')"));
   assert(await js("Array.from(document.querySelectorAll('#printingSelectorDialog button')).every(b=>b.classList.contains('paper-button'))"));
+  await choose('regular');
+  await waitFor("document.querySelector('#printingPreview img').dataset.imageSource.endsWith('regular.png') && document.querySelector('#printingPreview img').naturalWidth===745", 'Selected printing upgrades to the PNG');
+  assert.equal(imageRequests.has(imageHost + 'regular-normal.png'), false, 'The PNG is used instead of the normal image');
   await choose('borderless');
   assert.equal(await js('applied.length'), 0, 'Choosing is a draft');
   assert(!await js("/\\bSelected\\b/.test(document.getElementById('printingList').innerText)"), 'No redundant Selected label');
@@ -189,6 +209,22 @@ async function run() {
   assert(await js("document.getElementById('printingSelectorDialog').scrollWidth<=document.getElementById('printingSelectorDialog').clientWidth"), 'Panel has no horizontal overflow at 375px');
   assert(await js("document.documentElement.scrollWidth<=window.innerWidth"), 'Page has no horizontal overflow at 375px');
   await click('printingCancel');
+  const latePrint = imageHost + 'late-print.png';
+  const invalidPrint = imageHost + 'invalid-print.png';
+  delayedImages.set(latePrint, null);
+  delayedImages.set(invalidPrint, null);
+  await js(`window.cardImages = require(${JSON.stringify(path.join(root, 'GUI/shared/cardImages.js'))});
+    window.upgradeTestImage = document.body.appendChild(document.createElement('img'));
+    window.upgradeErrors = 0;
+    upgradeTestImage.addEventListener('error', () => upgradeErrors++);
+    cardImages.setCardPreviewImage(upgradeTestImage, {url:'${latePrint}',previewUrl:'${imageHost}early-front-small.png'}, {eager:true});`);
+  await waitFor('upgradeTestImage.naturalWidth===160', 'First face shows a thumbnail');
+  await waitForImageReply(latePrint);
+  await js(`cardImages.setCardPreviewImage(upgradeTestImage, {url:'${invalidPrint}',previewUrl:'${imageHost}early-back-small.png'}, {eager:true});`);
+  await releaseImage(invalidPrint);
+  await releaseImage(latePrint);
+  await js(`Promise.all(['${latePrint}', '${invalidPrint}'].map(cardImages.cachedImageUrl)).then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))`);
+  assert(await js("upgradeTestImage.dataset.imageSource.endsWith('early-back-small.png') && upgradeTestImage.naturalWidth===160 && upgradeErrors===0"), 'A stale or invalid print image cannot replace the current thumbnail');
   assert.deepEqual(errors, []);
   // Exercise the active shared card-list route, not only the standalone component.
   win.destroy();
@@ -197,6 +233,7 @@ async function run() {
   ipcMain.on('get-user-data-dir', event => { event.returnValue = null; });
   ipcMain.handle('updates:get-state', () => ({ status: 'idle', enabled: false }));
   ipcMain.handle('read-offset-data', () => ({ x_offset: 0, y_offset: 0 }));
+  ipcMain.handle('get-calibration-capabilities', () => ({ paper_sizes: [] }));
   ipcMain.handle('get-default-calibration-pdf', () => '');
   const printing = require('../GUI/CardList/adapters/mtg').createAdapter().normalize(fixtures[0]);
   let entries = [{ id: 'sol-ring', name: 'Sol Ring', qty: 3, printing }];
@@ -209,13 +246,16 @@ async function run() {
   });
   win = new BrowserWindow({ show: false, width: 1536, height: 1024, webPreferences: { backgroundThrottling: false, nodeIntegration: true, contextIsolation: false, preload } });
   holdImages = true;
+  delayedImages.set(imageHost + 'current.png', null);
   await win.loadFile(path.join(root, 'GUI/CardList/decklist.html'), { query: { game: 'mtg' } });
   await js("document.getElementById('longText').value='3x Sol Ring';document.getElementById('longText').dispatchEvent(new Event('input'));document.getElementById('longForm').requestSubmit()");
   await waitFor("Boolean(document.querySelector('[id^=change-printing-]'))", 'Active MTG printing trigger');
   await waitFor("Boolean(document.querySelector('#output .card-image-frame[aria-busy=true] .loading-spinner'))", 'Visible deck preview starts loading');
   assert(await js("Boolean(document.querySelector('#output .card-image-frame[aria-busy=true] .loading-spinner'))"), 'Deck image shows a spinner during download');
   releaseImages();
-  await waitFor("document.querySelector('#output .card-image-status').hidden", 'Deck spinner clears after image load');
+  await waitFor("document.querySelector('#output .card-image-status').hidden && document.querySelector('#output img').naturalWidth===160", 'Deck thumbnail stays visible while the print image loads');
+  await releaseImage(imageHost + 'current.png');
+  await waitFor("document.querySelector('#output img').naturalWidth===745 && document.querySelector('#output .card-image-status').hidden", 'Deck upgrades to the print image');
   assert.equal(await js("getComputedStyle(document.querySelector('#printingHint em')).fontStyle"),'italic','Printing reminder is italic');
   assert.equal(await js("document.getElementById('printingHint').hidden"),false);
   assert(await js("Boolean(document.querySelector('[id^=change-printing-] img'))"),'Card image is the printing control');

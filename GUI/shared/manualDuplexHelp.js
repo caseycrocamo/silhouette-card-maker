@@ -2,6 +2,18 @@
 
 function initManualDuplexHelp(button) {
   if (!button) return;
+  const faces = [
+    { side: "front", label: "Front", cards: [1, 2, 3, 4, 5, 6] },
+    { side: "back", label: "Back", cards: [2, 1, 4, 3, 6, 5] },
+  ];
+  const sheet = ({ side, label, cards }) => `
+    <div class="duplex-sheet duplex-sheet--${side}">
+      <span class="duplex-face-label">${label}</span>
+      <div class="duplex-cards">
+        ${cards.map(number => `<span class="duplex-card" data-card="${number}">${number}</span>`).join("")}
+      </div>
+      <span class="duplex-long-edge"></span>
+    </div>`;
   const dialog = document.createElement("dialog");
   dialog.id = "manualDuplexHelpDialog";
   dialog.className = "manual-duplex-dialog";
@@ -13,18 +25,11 @@ function initManualDuplexHelp(button) {
     </div>
     <div class="manual-duplex-content">
       <div class="duplex-stage" aria-hidden="true">
-        <div class="duplex-scene">
-          <div class="duplex-sheet duplex-sheet--front"><span class="duplex-orientation-mark">TOP</span><span class="duplex-face-label">Front</span><span class="duplex-long-edge"></span></div>
-          <div class="duplex-sheet duplex-sheet--back"><span class="duplex-orientation-mark">TOP</span><span class="duplex-face-label">Back</span><span class="duplex-long-edge"></span></div>
-        </div>
+        <div class="duplex-scene">${faces.map(sheet).join("")}</div>
       </div>
-      <div class="duplex-stills" aria-label="Flip the sheet over a long edge">
-        <div class="duplex-still"><div class="duplex-still-sheet"><span class="duplex-orientation-mark">TOP</span><span>Front</span><i></i></div><span>1. Front</span></div>
-        <div class="duplex-still"><div class="duplex-still-sheet duplex-still-sheet--back"><span class="duplex-orientation-mark">TOP</span><span>Back</span><i></i></div><span>2. Back after the flip</span></div>
-      </div>
-      <p class="duplex-screen-reader" aria-live="polite">The front faces you. Turn the sheet 180 degrees over a long edge to see the back.</p>
+      <div class="duplex-stills" aria-hidden="true">${faces.map(face => `<div class="duplex-still">${sheet(face)}</div>`).join("")}</div>
       <div class="manual-duplex-instructions">
-        <p>For a manual test, print page 1 at actual size. Turn the sheet over a long edge, reload it, then print page 2 on the blank side. Keep the same print orientation and scale for both passes.</p>
+        <p>Print page 1 at actual size. Hold the sheet upright and turn it left to right over a long edge. Reload it, then print page 2 on the blank side. Keep the same print orientation and scale for both passes.</p>
         <p>The printed face and leading edge depend on your printer. Follow its reload instructions, or mark a test sheet to check the feed direction before you print a batch.</p>
       </div>
     </div>

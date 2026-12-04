@@ -141,7 +141,9 @@ function createImageCache(fetchImage, { maxBytes = SESSION_IMAGE_LIMIT } = {}) {
     entries.clear();
     cachedBytes = 0;
   }
-  return { get, clear };
+  // Keep a reference to an existing request without fetching on a cache miss.
+  const peek = value => entries.get(imageUrl(value))?.promise;
+  return { get, peek, clear };
 }
 
 const imageCache = createImageCache(requestImage);
@@ -160,4 +162,7 @@ function registerCardImageCache({ app, ipcMain, isTrusted } = require("electron"
   });
 }
 
-module.exports = { createImageCache, imageUrl, requestImage, getCardImage: imageCache.get, registerCardImageCache };
+module.exports = {
+  createImageCache, imageUrl, requestImage,
+  getCardImage: imageCache.get, getCachedCardImage: imageCache.peek, registerCardImageCache,
+};
