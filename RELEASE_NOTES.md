@@ -1,3 +1,19 @@
+# Silhouette Card Maker 1.7.0
+
+December 4, 2026
+
+## Card previews and PDF setup
+
+- Show thumbnails first, then switch to print-quality images in the MTG card list and the selected printing preview.
+- Reuse cached print images when you select **Next: Create PDF**. Save valid PNG files directly and download missing images as needed.
+- Return to the same card list position when you use a printing or close the selector.
+- Open manual double-sided printing help from Create PDF or PDF Preview. The portrait animation uses numbered cards to show how the two sides line up after a flip.
+
+## Downloads and updates
+
+- Sign and notarize macOS downloads for Apple silicon and Intel.
+- Show formatted release notes in Settings and the update prompt.
+
 # Silhouette Card Maker 1.6.0
 
 November 28, 2026
